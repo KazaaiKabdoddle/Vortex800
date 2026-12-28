@@ -1,0 +1,50 @@
+# Gradle caches and generated build output
+/.gradle/
+**/.gradle/
+/build/
+**/build/
+/app/build/
+.externalNativeBuild/
+.cxx/
+**/.cxx/
+
+# Android Studio / IDE state
+/.idea/
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Machine-specific Android SDK configuration
+/local.properties
+local.properties
+
+# Build artifacts and local exports (do not commit generated packages)
+*.apk
+*.aab
+*.apks
+*.zip
+captures/
+**/captures/
+
+# Signing material and passwords (never commit private signing credentials)
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+keystore.properties
+**/keystore.properties
+signing.properties
+**/signing.properties
+
+# Local environment secrets
+.env
+.env.*
+!.env.example
+
+# Gradle Wrapper is part of the source repository and MUST remain tracked.
+# Keep both launcher metadata and the official wrapper JAR when generated.
+!gradle/wrapper/
+!gradle/wrapper/gradle-wrapper.jar
+!gradle/wrapper/gradle-wrapper.properties

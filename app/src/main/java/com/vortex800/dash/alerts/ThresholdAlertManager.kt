@@ -1,0 +1,121 @@
+package com.vortex800.dash.alerts
+
+import android.content.Context
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.speech.tts.TextToSpeech
+import com.vortex800.dash.model.DashboardWidget
+import com.vortex800.dash.model.PidType
+import com.vortex800.dash.model.SensorReading
+import com.vortex800.dash.model.SensorStatus
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/** Native speech alerts with a short notification-tone fallback and a per-PID 30-second cooldown. */
+class ThresholdAlertManager(context: Context) : AutoCloseable {
+    private val appContext = context.applicationContext
+    private val lock = Any()
+    private var textToSpeechReady = false
+    private var isClosed = false
+    @Volatile private var muted = false
+    private var textToSpeech: TextToSpeech? = null
+    private val toneGenerator: ToneGenerator? = runCatching {
+        ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80)
+    }.getOrNull()
+    private val lastAlertAtElapsedMs = mutableMapOf<PidType, Long>()
+    private var pidsCurrentlyAboveThreshold: Set<PidType> = emptySet()
+
+    init {
+        textToSpeech = runCatching {
+            TextToSpeech(appContext) { status ->
+                synchronized(lock) {
+                    if (!isClosed) {
+                        val tts = textToSpeech
+                        if (status == TextToSpeech.SUCCESS && tts != null) {
+                            textToSpeechReady = runCatching { tts.setLanguage(Locale.US) >= TextToSpeech.LANG_AVAILABLE }.getOrDefault(false)
+                        } else {
+                            textToSpeechReady = false
+                        }
+                    }
+                }
+            }
+        }.getOrNull()
+    }
+
+    fun setMuted(value: Boolean) {
+        muted = value
+        if (value) synchronized(lock) { runCatching { textToSpeech?.stop() } }
+    }
+
+    fun isMuted(): Boolean = muted
+
+    /** Call for every sensor snapshot; state tracks crossings even when not in Drive Mode. */
+    fun evaluate(
+        widgets: List<DashboardWidget>,
+        readings: Map<PidType, SensorReading>,
+        driveMode: Boolean,
+    ) {
+        val aboveNow = widgets.asSequence()
+            .filter { it.flashRedAboveThreshold && it.warningThreshold != null }
+            .mapNotNull { widget ->
+                val value = readings[widget.pidType]?.takeIf { it.status == SensorStatus.VALID }?.value
+                if (value != null && value.isFinite() && value > widget.warningThreshold!!) widget.pidType else null
+            }
+            .toSet()
+        val crossedAbove = aboveNow - pidsCurrentlyAboveThreshold
+        pidsCurrentlyAboveThreshold = aboveNow
+        if (!driveMode || muted || isClosed) return
+
+        crossedAbove.forEach { pid ->
+            val reading = readings[pid] ?: return@forEach
+            val now = android.os.SystemClock.elapsedRealtime()
+            synchronized(lock) {
+                val previous = lastAlertAtElapsedMs[pid]
+                if (previous != null && now - previous < ALERT_COOLDOWN_MS) return@synchronized
+                lastAlertAtElapsedMs[pid] = now
+                speakOrBeep(pid, reading.value ?: return@synchronized)
+            }
+        }
+    }
+
+    private fun speakOrBeep(pid: PidType, value: Double) {
+        if (muted || isClosed) return
+        val message = alertMessage(pid, value)
+        val tts = textToSpeech
+        val speechStarted = textToSpeechReady && tts != null && runCatching {
+            tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, "vortex800-threshold-${pid.name}") != TextToSpeech.ERROR
+        }.getOrDefault(false)
+        if (!speechStarted) runCatching { toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, FALLBACK_TONE_MS) }
+    }
+
+    private fun alertMessage(pid: PidType, value: Double): String {
+        val rounded = value.roundToInt()
+        return when (pid) {
+            PidType.TRANS_FLUID_TEMP -> "Warning: Transmission temperature $rounded degrees Fahrenheit"
+            PidType.COOLANT_TEMP -> "Warning: Coolant temperature high"
+            PidType.ENGINE_OIL_PRESSURE -> "Warning: Engine oil pressure $rounded PSI"
+            PidType.KNOCK_RETARD -> "Warning: Knock retard $rounded degrees"
+            PidType.TOTAL_MISFIRES -> "Warning: Total misfires $rounded"
+            else -> "Warning: ${pid.displayName} $rounded ${pid.unit}"
+        }
+    }
+
+    override fun close() {
+        synchronized(lock) {
+            if (isClosed) return
+            isClosed = true
+            textToSpeechReady = false
+            runCatching { textToSpeech?.stop() }
+            runCatching { textToSpeech?.shutdown() }
+            textToSpeech = null
+            runCatching { toneGenerator?.release() }
+            lastAlertAtElapsedMs.clear()
+            pidsCurrentlyAboveThreshold = emptySet()
+        }
+    }
+
+    companion object {
+        const val ALERT_COOLDOWN_MS = 30_000L
+        private const val FALLBACK_TONE_MS = 450
+    }
+}
