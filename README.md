@@ -1,3 +1,6 @@
+<p align="center">
+  <img src="Vortex800.png" alt="Vortex800 — OBD-II Diagnostic Power at Your Fingertips" width="800">
+</p>
 # Vortex800
 
 **Vortex800 v1.0.0** is an Android OBD-II diagnostic dashboard for **GM vehicles from model years 1996–2007 that use SAE J1850 VPW / GM Class 2**. Its primary development and validation target is the **2000 Chevrolet Silverado 1500 GMT800, 5.3L V8 (LM7), GM P01 PCM**. It is not a CAN-bus or multi-protocol universal scanner.
