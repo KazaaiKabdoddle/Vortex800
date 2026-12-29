@@ -36,14 +36,14 @@ check("chart sensor selection is capped at four", "MAX_SELECTED_SENSORS = 4" in 
 check("last selected sensor cannot be removed", "changed.isNotEmpty()" in SCREEN)
 
 # Required sensor selector.
-for label in ("RPM", "Speed", "Coolant Temp", "Voltage", "STFT B1", "LTFT B1", "STFT B2", "LTFT B2", "MAF", "Throttle", "Knock Retard", "Misfires"):
+for label in ("RPM", "Speed", "Coolant Temp", "Voltage", "STFT B1", "LTFT B1", "STFT B2", "LTFT B2", "O2 B1S1", "O2 B2S1", "MAF", "Throttle", "Knock Retard", "Misfires"):
     check(f"sensor selector includes {label}", f'"{label}"' in SCREEN)
 check("sensor selector uses horizontally scrolling filter chips", "horizontalScroll(rememberScrollState())" in SCREEN and "FilterChip(" in SCREEN)
 
 # Graph displays and controls.
 check("stacked mode is default", "MutableStateFlow(GraphDisplayMode.STACKED)" in VM)
 check("stacked charts use independent Canvas line plots", "Canvas(" in SCREEN and "StackedSensorGraphCard(" in SCREEN)
-check("stacked chart includes Min/Avg/Max", all(x in SCREEN for x in ('GraphStat("MIN"', 'GraphStat("AVG"', 'GraphStat("MAX"')))
+check("stacked chart includes Min/Avg/Max", all(x in SCREEN for x in ('GraphStat(pid, "MIN"', 'GraphStat(pid, "AVG"', 'GraphStat(pid, "MAX"')))
 check("stacked chart calculates per-channel axis auto range", "chartRange(minimum, maximum)" in SCREEN)
 check("overlay mode normalizes each series to 0–100", "normalizeTelemetryGraphValue" in SCREEN and "NORMALIZED COMPARISON" in SCREEN)
 check("overlay chart includes per-channel colored legend", "series.forEach { (pid, color, channel)" in SCREEN and "background(color, CircleShape)" in SCREEN)

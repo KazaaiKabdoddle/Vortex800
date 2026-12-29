@@ -63,6 +63,8 @@ private val GRAPH_SENSOR_OPTIONS = listOf(
     GraphSensorOption(PidType.SPEED, "Speed"),
     GraphSensorOption(PidType.COOLANT_TEMP, "Coolant Temp"),
     GraphSensorOption(PidType.VOLTAGE, "Voltage"),
+    GraphSensorOption(PidType.O2_VOLTAGE_B1S1, "O2 B1S1"),
+    GraphSensorOption(PidType.O2_VOLTAGE_B2S1, "O2 B2S1"),
     GraphSensorOption(PidType.SHORT_TERM_FUEL_TRIM, "STFT B1"),
     GraphSensorOption(PidType.LONG_TERM_FUEL_TRIM, "LTFT B1"),
     GraphSensorOption(PidType.SHORT_TERM_FUEL_TRIM_BANK_2, "STFT B2"),
@@ -289,7 +291,7 @@ private fun StackedSensorGraphCard(
                     Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), RoundedCornerShape(18.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
                     Text(
-                        if (currentValue == null) "${statusText(reading.status)} · $unit" else "${DisplayUnitConverter.formatValue(currentValue)} $unit",
+                        if (currentValue == null) "${statusText(reading.status)} · $unit" else "${formatGraphValue(pid, currentValue)} $unit",
                         color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
@@ -307,9 +309,9 @@ private fun StackedSensorGraphCard(
                         Modifier.width(48.dp).height(140.dp),
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(DisplayUnitConverter.formatValue(paddedRange.second), color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                        Text(DisplayUnitConverter.formatValue((paddedRange.first + paddedRange.second) / 2.0), color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                        Text(DisplayUnitConverter.formatValue(paddedRange.first), color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        Text(formatGraphValue(pid, paddedRange.second), color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        Text(formatGraphValue(pid, (paddedRange.first + paddedRange.second) / 2.0), color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        Text(formatGraphValue(pid, paddedRange.first), color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     }
                     Canvas(Modifier.weight(1f).fillMaxSize().padding(vertical = 5.dp)) {
                         drawChartGrid(gridColor)
@@ -337,20 +339,20 @@ private fun StackedSensorGraphCard(
             }
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                GraphStat("MIN", stats?.minimum, unit)
-                GraphStat("AVG", stats?.average, unit)
-                GraphStat("MAX", stats?.maximum, unit)
+                GraphStat(pid, "MIN", stats?.minimum, unit)
+                GraphStat(pid, "AVG", stats?.average, unit)
+                GraphStat(pid, "MAX", stats?.maximum, unit)
             }
         }
     }
 }
 
 @Composable
-private fun GraphStat(label: String, value: Double?, unit: String) {
+private fun GraphStat(pid: PidType, label: String, value: Double?, unit: String) {
     Column {
         Text(label, color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
         Text(
-            if (value == null) "No data" else "${DisplayUnitConverter.formatValue(value)} $unit",
+            if (value == null) "No data" else "${formatGraphValue(pid, value)} $unit",
             color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
@@ -424,7 +426,7 @@ private fun OverlaySensorGraphCard(
                     Text(graphSensorLabel(pid), Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall)
                     Text(
                         if (value == null) statusText(currentReadings[pid]?.status ?: SensorStatus.WAITING)
-                        else "${DisplayUnitConverter.formatValue(value)} ${graphUnit(pid, speedUnit, temperatureUnit)}",
+                        else "${formatGraphValue(pid, value)} ${graphUnit(pid, speedUnit, temperatureUnit)}",
                         color = MaterialTheme.colorScheme.secondary,
                         style = MaterialTheme.typography.labelSmall,
                     )
@@ -470,6 +472,10 @@ private fun graphUnit(pid: PidType, speedUnit: SpeedDisplayUnit, temperatureUnit
     PidType.COOLANT_TEMP -> temperatureUnit.label
     else -> pid.unit
 }
+
+internal fun formatGraphValue(pid: PidType, value: Double): String =
+    if (pid == PidType.O2_VOLTAGE_B1S1 || pid == PidType.O2_VOLTAGE_B2S1) String.format(Locale.US, "%.3f", value)
+    else DisplayUnitConverter.formatValue(value)
 
 private fun graphSensorLabel(pid: PidType): String = GRAPH_SENSOR_OPTIONS.firstOrNull { it.pid == pid }?.label ?: pid.displayName
 

@@ -189,7 +189,7 @@ private fun AnalogDialGauge(
         label = "needle-${widget.id}",
     )
     val track = textColor.copy(alpha = 0.16f)
-    val mainValue = displayValue(reading)
+    val mainValue = displayValue(reading, widget.pidType)
     Box(modifier) {
         Canvas(Modifier.fillMaxSize().padding(6.dp)) {
             val strokePx = 7.dp.toPx()
@@ -312,7 +312,7 @@ private fun DigitalNumberGauge(
             }
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(displayValue(reading), color = accent, fontWeight = FontWeight.Black, style = MaterialTheme.typography.headlineMedium, maxLines = 1)
+            Text(displayValue(reading, widget.pidType), color = accent, fontWeight = FontWeight.Black, style = MaterialTheme.typography.headlineMedium, maxLines = 1)
             if (valid || onToggleUnit != null) Text(
                 unitLabel(reading, onToggleUnit),
                 color = textColor.copy(alpha = 0.75f),
@@ -388,7 +388,7 @@ private fun ProgressBarGauge(
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(displayValue(reading), color = accent, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge, maxLines = 1)
+            Text(displayValue(reading, widget.pidType), color = accent, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge, maxLines = 1)
             Text(
                 unitLabel(reading, onToggleUnit),
                 color = textColor.copy(alpha = 0.7f),
@@ -452,7 +452,7 @@ private fun SparklineGauge(
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(displayValue(reading), color = accent, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, maxLines = 1)
+            Text(displayValue(reading, widget.pidType), color = accent, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, maxLines = 1)
             Text(
                 unitLabel(reading, onToggleUnit),
                 color = textColor.copy(alpha = 0.7f),
@@ -463,12 +463,12 @@ private fun SparklineGauge(
     }
 }
 
-private fun displayValue(reading: SensorReading): String = when {
+private fun displayValue(reading: SensorReading, pid: PidType): String = when {
     reading.status == SensorStatus.NO_DATA -> "No data"
     reading.status == SensorStatus.UNSUPPORTED -> "Unsupported"
     reading.status == SensorStatus.ERROR -> "Error"
     reading.status != SensorStatus.VALID || reading.value == null -> "—"
-    else -> formatCompact(reading.value)
+    else -> if (pid == PidType.O2_VOLTAGE_B1S1 || pid == PidType.O2_VOLTAGE_B2S1) String.format(Locale.US, "%.3f", reading.value) else formatCompact(reading.value)
 }
 
 private fun statusUnit(reading: SensorReading): String = when (reading.status) {
@@ -493,6 +493,7 @@ private fun pidRange(pid: PidType, displayUnit: String? = null): Pair<Double, Do
     PidType.SPEED -> 0.0 to 200.0
     PidType.COOLANT_TEMP, PidType.INTAKE_AIR_TEMP, PidType.AMBIENT_AIR_TEMP, PidType.ENGINE_OIL_TEMP -> -40.0 to 150.0
     PidType.VOLTAGE -> 8.0 to 16.0
+    PidType.O2_VOLTAGE_B1S1, PidType.O2_VOLTAGE_B2S1 -> 0.0 to 1.275
     PidType.SHORT_TERM_FUEL_TRIM, PidType.SHORT_TERM_FUEL_TRIM_BANK_2, PidType.LONG_TERM_FUEL_TRIM, PidType.LONG_TERM_FUEL_TRIM_BANK_2 -> -100.0 to 100.0
     PidType.MAF -> 0.0 to 300.0
     PidType.THROTTLE_POSITION, PidType.ENGINE_LOAD, PidType.FUEL_LEVEL -> 0.0 to 100.0

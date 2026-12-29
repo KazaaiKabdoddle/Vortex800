@@ -58,6 +58,8 @@ check("Malformed raw Mode 01 and adapter-voltage replies are not rescued by norm
 check("Mixed NO DATA/negative replies cannot coexist with a valid value", "normalizedLine == \"ERROR\"" in mode01 and "normalizedLine.startsWith(\"7F01\", true)" in mode01 and ") return null" in mode01)
 check("Mode 01 negative responses distinguish explicit unsupported PIDs", "isExplicitlyUnsupportedMode01Response" in repo and 'Regex("7F01(?:11|12|31)")' in repo)
 check("Mode 01 test vectors cover min/mid/max, trims, MAF, TPS, mismatched, malformed, and truncated frames", all(x in mode01_tests for x in ["fuelTrimPidsMapToCorrectBanks", "decodesMafAndThrottlePosition", "rejectsMalformedTruncatedMismatchedAndAmbiguousFrames"]))
+check("O2 B1S1/B2S1 PIDs use 0114/0118 and standard A*0.005 V decoding", all(x in mode01 for x in ["O2_VOLTAGE_B1S1", "O2_VOLTAGE_B2S1", "a / 200.0"]))
+check("O2 voltage tests cover 0.450 V, 0.100 V, NO DATA, short, malformed and mismatched frames", all(x in mode01_tests for x in ["decodesO2SensorVoltagesWithStandardMode01Scale", '"41 14 5A FF"', '"41 18 14 FF"']))
 
 # GM Mode 22: verified identifier set, exact formatting, no guessed conversions.
 check("GM voltage DID 1141 and scale /10 are defined", "IGNITION_1_VOLTAGE = 0x1141" in mode22 and "PidType.VOLTAGE -> a / 10.0" in mode22)

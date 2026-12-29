@@ -80,6 +80,8 @@ enum class PidType(
     INTAKE_AIR_TEMP(0x0F, "Intake Air Temperature", "°C"),
     MAF(0x10, "Mass Air Flow", "g/s"),
     THROTTLE_POSITION(0x11, "Throttle Position", "%"),
+    O2_VOLTAGE_B1S1(0x14, "O2 Sensor B1S1", "V"),
+    O2_VOLTAGE_B2S1(0x18, "O2 Sensor B2S1", "V"),
     FUEL_LEVEL(0x2F, "Fuel Level", "%"),
     BAROMETRIC_PRESSURE(0x33, "Barometric Pressure", "kPa"),
     VOLTAGE(0x42, "Control Module Voltage", "V"),
@@ -96,4 +98,11 @@ enum class PidType(
     TOTAL_MISFIRES(null, "Current Misfire Counter (short window)", "count", listOf(0x1200));
 
     val isMode22: Boolean get() = mode22Dids.isNotEmpty()
+
+    /** Compact sensor name for constrained selector chips and compact displays. */
+    val shortLabel: String get() = when (this) {
+        O2_VOLTAGE_B1S1 -> "O2 B1S1"
+        O2_VOLTAGE_B2S1 -> "O2 B2S1"
+        else -> displayName
+    }
 }

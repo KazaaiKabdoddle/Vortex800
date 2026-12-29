@@ -33,6 +33,18 @@ class Mode01PidDecoderTest {
     }
 
     @Test
+    fun decodesO2SensorVoltagesWithStandardMode01Scale() {
+        assertEquals(0x14, PidType.O2_VOLTAGE_B1S1.mode01Pid)
+        assertEquals(0x18, PidType.O2_VOLTAGE_B2S1.mode01Pid)
+        assertEquals(0.450, Mode01ValueDecoder.decode(PidType.O2_VOLTAGE_B1S1, "41 14 5A FF")!!, 0.001)
+        assertEquals(0.100, Mode01ValueDecoder.decode(PidType.O2_VOLTAGE_B2S1, "41 18 14 FF")!!, 0.001)
+        assertNull(Mode01ValueDecoder.decode(PidType.O2_VOLTAGE_B1S1, "NO DATA"))
+        assertNull(Mode01ValueDecoder.decode(PidType.O2_VOLTAGE_B1S1, "41 14 5A"))
+        assertNull(Mode01ValueDecoder.decode(PidType.O2_VOLTAGE_B1S1, "41 18 5A FF"))
+        assertNull(Mode01ValueDecoder.decode(PidType.O2_VOLTAGE_B2S1, "41 18 GG FF"))
+    }
+
+    @Test
     fun decodesMafAndThrottlePositionWithStandardScales() {
         assertEquals(5.0, Mode01ValueDecoder.decode(PidType.MAF, "41 10 01 F4")!!, 0.001)
         assertEquals(0.0, Mode01ValueDecoder.decode(PidType.MAF, "41 10 00 00")!!, 0.001)
@@ -124,7 +136,8 @@ class Mode01PidDecoderTest {
         PidType.values().filter { it.mode01Pid != null }.forEach { type ->
             val pidHex = requireNotNull(type.mode01Pid).toString(16).uppercase().padStart(2, '0')
             val data = when (type) {
-                PidType.RPM, PidType.MAF, PidType.VOLTAGE, PidType.FUEL_CONSUMPTION_RATE -> "0180"
+                PidType.RPM, PidType.MAF, PidType.VOLTAGE, PidType.FUEL_CONSUMPTION_RATE,
+                PidType.O2_VOLTAGE_B1S1, PidType.O2_VOLTAGE_B2S1 -> "0180"
                 else -> "80"
             }
             assertNotNull(type.name, Mode01ValueDecoder.decode(type, "41$pidHex$data"))

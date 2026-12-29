@@ -332,6 +332,9 @@ private class SimulatorEngine {
             PidType.INTAKE_AIR_TEMP -> wave(31.0, 1.8, 42.0).coerceIn(24.0, 38.0)
             PidType.MAF -> wave(5.3, 0.55, 2.4).coerceIn(3.8, 7.5)
             PidType.THROTTLE_POSITION -> simulatedThrottlePosition(t, phase)
+            // Simulator-only illustration: a cold open-loop bias first, then closed-loop rich/lean switching.
+            PidType.O2_VOLTAGE_B1S1 -> simulatedO2Voltage(t, phase, 0.0)
+            PidType.O2_VOLTAGE_B2S1 -> simulatedO2Voltage(t, phase, 1.1)
             PidType.FUEL_LEVEL -> wave(56.0, 0.08, 90.0).coerceIn(0.0, 100.0)
             PidType.BAROMETRIC_PRESSURE -> wave(100.0, 0.8, 70.0).coerceIn(96.0, 104.0)
             PidType.VOLTAGE -> wave(14.05, 0.13, 5.0).coerceIn(13.6, 14.5)
@@ -343,6 +346,13 @@ private class SimulatorEngine {
             PidType.KNOCK_RETARD -> wave(0.45, 0.35, 5.0, 0.10).coerceIn(0.0, 2.0)
             PidType.TOTAL_MISFIRES -> wave(0.0, 0.8, 18.0, 0.5).roundToInt().coerceAtLeast(0).toDouble()
         }
+    }
+
+    private fun simulatedO2Voltage(t: Double, phase: Double, bankPhase: Double): Double {
+        if (t < SIMULATED_O2_OPEN_LOOP_SECONDS) return 0.450
+        val closedLoopSeconds = t - SIMULATED_O2_OPEN_LOOP_SECONDS
+        return (0.490 + 0.370 * sin(2.0 * Math.PI * closedLoopSeconds / SIMULATED_O2_SWITCH_PERIOD_SECONDS + phase + bankPhase))
+            .coerceIn(0.120, 0.860)
     }
 
     /** A 30-second repeatable drive cycle with C1-continuous acceleration and deceleration ramps. */
@@ -417,5 +427,7 @@ private class SimulatorEngine {
         private const val DECEL_START_SECONDS = 14.0
         private const val DECEL_END_SECONDS = 22.0
         private const val MAX_SIMULATED_SPEED_KMH = 68.0
+        private const val SIMULATED_O2_OPEN_LOOP_SECONDS = 10.0
+        private const val SIMULATED_O2_SWITCH_PERIOD_SECONDS = 2.0
     }
 }

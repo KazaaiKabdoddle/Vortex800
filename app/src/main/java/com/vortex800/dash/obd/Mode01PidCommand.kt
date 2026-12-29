@@ -105,7 +105,8 @@ internal object Mode01ValueDecoder {
         if (response.isBlank()) return null
         val pidHex = pid.toString(16).uppercase().padStart(2, '0')
         val byteCount = when (type) {
-            PidType.RPM, PidType.MAF, PidType.VOLTAGE, PidType.FUEL_CONSUMPTION_RATE -> 2
+            PidType.RPM, PidType.MAF, PidType.VOLTAGE, PidType.FUEL_CONSUMPTION_RATE,
+            PidType.O2_VOLTAGE_B1S1, PidType.O2_VOLTAGE_B2S1 -> 2
             else -> 1
         }
         val validFrames = mutableListOf<List<Int>>()
@@ -168,6 +169,7 @@ internal object Mode01ValueDecoder {
             PidType.TIMING_ADVANCE -> a / 2.0 - 64.0
             PidType.MAF -> (a * 256.0 + b) / 100.0
             PidType.THROTTLE_POSITION, PidType.FUEL_LEVEL -> a * 100.0 / 255.0
+            PidType.O2_VOLTAGE_B1S1, PidType.O2_VOLTAGE_B2S1 -> a / 200.0
             PidType.VOLTAGE -> (a * 256.0 + b) / 1000.0
             PidType.FUEL_CONSUMPTION_RATE -> (a * 256.0 + b) / 20.0
             PidType.TRANS_FLUID_TEMP, PidType.ENGINE_OIL_PRESSURE,
