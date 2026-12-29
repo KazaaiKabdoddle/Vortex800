@@ -58,7 +58,7 @@ check("snap-to-grid toggle is wired to profile", ("Snap ON" in app_ui or "Snap: 
 check("Add Panel lets user select any PidType", "PidType.values().forEach" in app_ui and "showAddPanelDialog" in app_ui)
 check("panel editor uses ModalBottomSheet", "ModalBottomSheet" in editor)
 check("panel editor selects PidType and GaugeStyle", "EnumPicker(\"Sensor / PID\"" in editor and "EnumPicker(\"Gauge style\"" in editor)
-check("panel editor supports threshold, flash, global theme and delete", "warningThreshold = thresholdText.toDoubleOrNull()" in editor and "flashRedAboveThreshold = flashRed" in editor and "useGlobalTheme = useGlobal" in editor and "Delete Panel" in editor)
+check("panel editor supports low/high thresholds, flash, global theme and delete", "warningThreshold = thresholdText.toDoubleOrNull()" in editor and "lowWarningThreshold = lowThresholdText.toDoubleOrNull()" in editor and "flashRedAboveThreshold = flashRed" in editor and "useGlobalTheme = useGlobal" in editor and "Delete Panel" in editor)
 check("hex/HSV picker has H/S/V sliders and hex text field", "ColorHexEditor" in editor and "Slider(value = hue" in editor and "Slider(value = saturation" in editor and "Slider(value = brightness" in editor)
 
 # Themes, profiles, persistence and JSON.
@@ -73,8 +73,8 @@ check("custom theme dynamically changes Material color scheme", "VortexTheme(act
 # Navigation, keep-screen-awake, connection and DTC preservation.
 check("navigation includes Dashboard, Connection, and DTC Diagnostics", all(name in app_ui for name in ("DASHBOARD", "CONNECTION", "DIAGNOSTICS")) and "NavigationBarItem" in app_ui)
 check("Drive Mode sets FLAG_KEEP_SCREEN_ON", "FLAG_KEEP_SCREEN_ON" in app_ui and "KeepScreenAwake(enabled = destination == MainDestination.DASHBOARD && !editMode" in app_ui)
-check("active PID list updates without responding to geometry-only edits", "activePidSignature = activeProfile.widgets.map { it.id to it.pidType }" in app_ui and "LaunchedEffect(destination, activePidSignature)" in app_ui)
-check("DTC screen has explicit clear confirmation", "Clear diagnostic trouble codes?" in app_ui and "repository.clearTroubleCodes()" in app_ui and "repository.readTroubleCodes()" in app_ui)
+check("active PID list updates without responding to geometry-only edits", "activePidSignature = activeProfile.widgets.map { it.id to it.pidType }" in app_ui and "LaunchedEffect(destination, activePidSignature, graphSelectedPids)" in app_ui)
+check("DTC screen has explicit clear confirmation", "Clear diagnostic trouble codes?" in app_ui and "repository.clearTroubleCodes()" in app_ui and "repository.readDtcResults()" in app_ui)
 check("Simulator readings are clearly labeled as synthetic and DTCs are gated", "SYNTHETIC VALUES — NOT PCM DATA" in app_ui and "enabled = realConnection" in app_ui and "if (isSimulator)" in app_ui)
 check("Phase 2 VPW command order is unchanged", all(command in repository for command in ("ResetAdapterCommand()", "SetEchoCommand(Switcher.OFF)", "SetLineFeedCommand(Switcher.OFF)", "SelectProtocolCommand(ObdProtocols.SAE_J1850_VPW)")) and "MIN_INTER_COMMAND_DELAY_MS = 50L" in repository)
 

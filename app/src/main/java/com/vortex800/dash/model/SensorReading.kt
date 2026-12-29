@@ -8,8 +8,12 @@ data class SensorReading(
     val source: ReadingSource = ReadingSource.NONE,
     val status: SensorStatus = SensorStatus.WAITING,
     val rawResponse: String? = null,
+    /** Epoch timestamp of the most recent successfully decoded sample; retained when a query fails. */
+    val lastSuccessfulTimestampEpochMillis: Long? = if (status == SensorStatus.VALID) timestampEpochMillis else null,
+    /** Human-readable request/decoding context; never substitutes for a real measurement. */
+    val errorMessage: String? = null,
 )
 
 enum class ReadingSource { NONE, VEHICLE, SIMULATOR }
 
-enum class SensorStatus { WAITING, VALID, NO_DATA, ERROR }
+enum class SensorStatus { WAITING, VALID, NO_DATA, UNSUPPORTED, ERROR }

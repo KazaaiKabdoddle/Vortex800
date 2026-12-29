@@ -13,8 +13,10 @@ data class DashboardWidget(
     val yOffsetDp: Float = 16f,
     val widthDp: Float = 176f,
     val heightDp: Float = 160f,
-    /** Threshold uses the native unit for [pidType]; null disables the threshold. */
+    /** Upper warning threshold in the native unit for [pidType]; null disables the upper limit. */
     val warningThreshold: Double? = null,
+    /** Optional lower alert boundary in the native unit for [pidType]. */
+    val lowWarningThreshold: Double? = null,
     val flashRedAboveThreshold: Boolean = true,
     val accentColorHex: String = "#00E5A8",
     val backgroundColorHex: String = "#10191B",
@@ -27,6 +29,24 @@ data class DashboardWidget(
     val landscapeWidthDp: Float? = null,
     val landscapeHeightDp: Float? = null,
 )
+
+/** Direction in which a valid reading crossed a configured warning boundary. */
+internal enum class ThresholdBreachDirection {
+    LOW,
+    HIGH,
+}
+
+/** Returns the active threshold direction for a finite reading, or null when it is in range. */
+internal fun DashboardWidget.thresholdBreachDirection(value: Double?): ThresholdBreachDirection? {
+    if (value == null || !value.isFinite()) return null
+    val lowBreached = lowWarningThreshold?.let { value <= it } == true
+    val highBreached = warningThreshold?.let { value >= it } == true
+    return when {
+        lowBreached -> ThresholdBreachDirection.LOW
+        highBreached -> ThresholdBreachDirection.HIGH
+        else -> null
+    }
+}
 
 @Serializable
 enum class GaugeStyle {
@@ -49,8 +69,8 @@ enum class PidType(
     ENGINE_LOAD(0x04, "Engine Load", "%"),
     COOLANT_TEMP(0x05, "Coolant Temperature", "°C"),
     SHORT_TERM_FUEL_TRIM(0x06, "Short-Term Fuel Trim B1", "%"),
-    SHORT_TERM_FUEL_TRIM_BANK_2(0x07, "Short-Term Fuel Trim B2", "%"),
-    LONG_TERM_FUEL_TRIM(0x08, "Long-Term Fuel Trim B1", "%"),
+    LONG_TERM_FUEL_TRIM(0x07, "Long-Term Fuel Trim B1", "%"),
+    SHORT_TERM_FUEL_TRIM_BANK_2(0x08, "Short-Term Fuel Trim B2", "%"),
     LONG_TERM_FUEL_TRIM_BANK_2(0x09, "Long-Term Fuel Trim B2", "%"),
     FUEL_PRESSURE(0x0A, "Fuel Pressure", "kPa"),
     MAP(0x0B, "Intake Manifold Pressure", "kPa"),
@@ -67,11 +87,13 @@ enum class PidType(
     ENGINE_OIL_TEMP(0x5C, "Engine Oil Temperature", "°C"),
     FUEL_CONSUMPTION_RATE(0x5E, "Fuel Consumption Rate", "L/h"),
 
-    // GM-specific P01 data identifiers. The alternate DIDs are tried only after No Data / invalid payload.
-    TRANS_FLUID_TEMP(null, "Transmission Fluid Temp", "°F", listOf(0x1940, 0x11BD)),
-    ENGINE_OIL_PRESSURE(null, "Engine Oil Pressure", "psi", listOf(0x115C)),
+    // GM-enhanced values are included in the UI only when the DID and scale have a known basis.
+    // Transmission temperature and oil-pressure DID 115C are retained as saved profile enum values,
+    // but their target-OSID DID/scaling evidence is incomplete, so they must report Unsupported.
+    TRANS_FLUID_TEMP(null, "Transmission Fluid Temp (unverified)", "°F"),
+    ENGINE_OIL_PRESSURE(null, "Engine Oil Pressure (unverified scale)", "psi"),
     KNOCK_RETARD(null, "Knock Retard", "°", listOf(0x11A6)),
-    TOTAL_MISFIRES(null, "Total Misfires", "count", listOf(0x1206, 0x11EA));
+    TOTAL_MISFIRES(null, "Current Misfire Counter (short window)", "count", listOf(0x1200));
 
     val isMode22: Boolean get() = mode22Dids.isNotEmpty()
 }

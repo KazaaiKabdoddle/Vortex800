@@ -34,8 +34,8 @@ Full list of supported commands.
 | `04` | `ENGINE_LOAD` | Engine Load |
 | `05` | `ENGINE_COOLANT_TEMPERATURE` | Engine Coolant Temperature |
 | `06` | `SHORT_TERM_BANK_1` | Short Term Fuel Trim Bank 1 |
-| `07` | `SHORT_TERM_BANK_2` | Short Term Fuel Trim Bank 2 |
-| `08` | `LONG_TERM_BANK_1` | Long Term Fuel Trim Bank 1 |
+| `07` | `LONG_TERM_BANK_1` | Long Term Fuel Trim Bank 1 |
+| `08` | `SHORT_TERM_BANK_2` | Short Term Fuel Trim Bank 2 |
 | `09` | `LONG_TERM_BANK_2` | Long Term Fuel Trim Bank 2 |
 | `0A` | `FUEL_PRESSURE` | Fuel Pressure |
 | `0B` | `INTAKE_MANIFOLD_PRESSURE` | Intake Manifold Pressure |
@@ -120,3 +120,60 @@ The supplied dashboard request targets a 2000 Chevrolet Silverado 1500 5.3L V8 u
 4. `SelectProtocolCommand(ObdProtocols.SAE_J1850_VPW)`
 
 Do not substitute `AUTO`/CAN, and do not insert extra initialization commands before these four steps. Polling must be sequential on `Dispatchers.IO` with a minimum 50 ms delay between requests, and only active-screen PIDs should be requested.
+
+
+## Diagnostic-accuracy notes (December 2026)
+
+### Standard Mode 01 decoding
+
+The standard fuel-trim mapping is:
+
+| Request | Meaning | Conversion |
+|---|---|---|
+| `0106` | Short-term fuel trim, Bank 1 | `((A - 128) / 128) × 100%` |
+| `0107` | Long-term fuel trim, Bank 1 | `((A - 128) / 128) × 100%` |
+| `0108` | Short-term fuel trim, Bank 2 | `((A - 128) / 128) × 100%` |
+| `0109` | Long-term fuel trim, Bank 2 | `((A - 128) / 128) × 100%` |
+
+`0110` MAF is `(256 × A + B) / 100` g/s. `0111` absolute throttle position is `A × 100 / 255` percent. `010C` RPM is `(256 × A + B) / 4`. The parser now requires a matching positive service/PID, the expected byte count, one unambiguous frame, and no contradictory negative/NO DATA line. Extra/truncated/mismatched bytes are rejected instead of being partially decoded.
+
+These PIDs being listed here does **not** establish that a specific PCM advertises them. Vortex800 currently validates individual replies; it does not yet run a dedicated `0100` / `0120` / `0140` capability-bitmap discovery scan. That scan is a reasonable future improvement, but has deliberately not been added to normal polling because it adds protocol traffic and requires verification on the target adapter/PCM.
+
+### GM P01 Mode 22 (enhanced; not hardware-verified)
+
+The request path uses the VPW physical request header `ATSH6C10F1`, then sends a two-byte DID plus the single-response selector `01` (for example, `22114101`), and restores the normal functional OBD header `ATSH686AF1` in a `finally` path. If header restoration fails, the connection is treated as unsafe and must be reinitialized. The tester/source address `F1` and the request/response shape are consistent with published GM J1850 VPW examples. See [ELM327/J1850 default-address reference](https://github.com/preet/libobdref/blob/master/definitions/obd2.xml) and [GM Mode 22 VPW example](https://gmtnation.com/forums/threads/class2-j1850-vpw-j2187-technical-question-look-for-a-tool.24746/).
+
+| Feature | DID / request | Code interpretation | Evidence status |
+|---|---|---|---|
+| GM ignition voltage | `1141` (request `22 11 41 01`) | `A / 10` volts | Definition exists in the supplied GM data table; target-PCM response still unverified |
+| Knock retard | `11A6` (request `22 11 A6 01`) | `A × 22.5 / 256` degrees | Definition and scale exist in supplied table; target-PCM response still unverified |
+| Total/current-window misfire accumulator | `1200` (request `22 12 00 01`) | One-byte count; table says accumulator clears each 100 engine cycles | Definition exists in supplied table; target-PCM response still unverified |
+| Current cylinder 1 counter | `1206` | One-byte count | Definition exists in supplied table; manual scan only; target-PCM response still unverified |
+| Current cylinder 2 counter | `1205` | One-byte count | Definition exists in supplied table; manual scan only; target-PCM response still unverified |
+| Current cylinder 3 counter | `1207` | One-byte count | Definition exists in supplied table; manual scan only; target-PCM response still unverified |
+| Current cylinder 4 counter | `1208` | One-byte count | Definition exists in supplied table; manual scan only; target-PCM response still unverified |
+| Current cylinder 5–8 counters | `11EA`–`11ED` | One-byte count, in cylinder order 5–8 | Definition exists in supplied table; manual scan only; target-PCM response still unverified |
+| Transmission temperature | No request sent | No verified target-OSID DID/scale available in reviewed definitions | Unsupported / unverified; does not query `11BD` |
+| Oil pressure | `115C` not queried | Available table describes sensor voltage, but target-OSID PSI scale is unknown | Unsupported scale; no PSI conversion is guessed |
+| Knock fallback `125D` | No request sent | Could not verify matching definition in the reviewed files | Unverified; omitted |
+
+All cylinder counters are read only when the user presses **Read GM Misfire Counters**. Normal dashboard polling does not continuously query eight cylinder DIDs or sum them into a fabricated total. The built-in Mode 06 UI explicitly refuses to decode unknown P01 monitor/test identifiers as misfire counts; a verified target-OSID test map is still required.
+
+These definitions came from the project’s supplied GM data table; they are not physical captures from the user’s current PCM. A valid positive response is needed before the app can claim an individual DID is supported on that calibration.
+
+### DTC requests and status
+
+- Stored/confirmed DTCs are read with Mode `03` / positive service `43`.
+- Pending DTCs are read with Mode `07` / positive service `47`.
+- Permanent DTCs are read with Mode `0A` / positive service `4A`.
+- A successful positive response with no codes is distinct from `NO DATA`, unsupported-service negative replies, timeouts, malformed payloads, and communication failure.
+- Unknown DTCs retain their raw code and show `Description unavailable` rather than being suppressed.
+- Mode `04` remains a separate action behind an explicit confirmation; it is never sent automatically.
+
+### Design review: `tronikos/elm327_obdii`
+
+The review adopted the project’s general ideas of structured PID metadata/decoding, explicit supported-PID discovery as a future capability, strict response association, and tests around adapter errors and malformed replies. Vortex800 retains its Android/Kotlin architecture and existing serialized J1850 VPW transport. CAN identifiers, ISO-TP framing, or Bluetooth-specific transport components from an unrelated implementation are not imported into this GM Class 2 request path. See [tronikos/elm327_obdii](https://github.com/tronikos/elm327_obdii).
+
+## Verification boundary
+
+Static checks and local parser fixtures do not establish vehicle support. The debug/release builds, supported-PID scan, Mode 03/07/0A results, Mode 22 DIDs, Mode 06, live RPM/TPS/fuel trim/MAF, and CSV behavior still need Android/adapter/physical Silverado validation. Do not use a single suspicious log value as proof a sensor or engine component is faulty.

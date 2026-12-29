@@ -38,6 +38,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -68,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import com.vortex800.dash.alerts.ThresholdAlertManager
 import com.vortex800.dash.data.DashboardProfileStore
 import com.vortex800.dash.model.DashboardProfile
@@ -80,8 +83,15 @@ import com.vortex800.dash.model.PidType
 import com.vortex800.dash.logging.TripCsvDocument
 import com.vortex800.dash.logging.TripCsvLogger
 import com.vortex800.dash.repository.ObdRepository
+import com.vortex800.dash.obd.DtcCategory
+import com.vortex800.dash.obd.DtcQueryResult
+import com.vortex800.dash.obd.DtcQueryStatus
+import com.vortex800.dash.obd.DtcDiagnosticReportExporter
+import com.vortex800.dash.obd.GmMisfireReport
 import com.vortex800.dash.transport.BluetoothDeviceInfo
 import com.vortex800.dash.transport.ConnectionState
+import com.vortex800.dash.transport.WifiGatewayInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
@@ -91,9 +101,23 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 
-private enum class MainDestination(val label: String, val compact: String) {
-    DASHBOARD("Dashboard", "DASH"), CONNECTION("Connection", "LINK"), DIAGNOSTICS("DTC Diagnostics", "DTC"),
+private enum class MainDestination(val label: String, val compact: String, val navLabel: String) {
+    DASHBOARD("Dashboard", "DASH", "DASHBOARD"),
+    CONNECTION("Connection", "LINK", "CONNECTION"),
+    DIAGNOSTICS("DTC Diagnostics", "DTC", "DTC"),
+    GRAPHS("Graphs", "GRAPHS", "GRAPHS"),
 }
+
+private data class WifiAdapterPreset(val id: String, val label: String, val host: String)
+
+private const val WIFI_PROFILE_DETECTED_GATEWAY = "detected-gateway"
+private const val WIFI_PROFILE_CUSTOM = "custom-manual"
+private val WIFI_ADAPTER_PRESETS = listOf(
+    WifiAdapterPreset("elm-vlinker", "ELM327 / vLinker Wi-Fi (192.168.0.10)", "192.168.0.10"),
+    WifiAdapterPreset("obdlink-mx", "OBDLink MX Wi-Fi (192.168.0.10)", "192.168.0.10"),
+    WifiAdapterPreset("vgate-icar", "Vgate iCar Wi-Fi (192.168.0.10)", "192.168.0.10"),
+    WifiAdapterPreset("alt-subnet", "Alt OBD Wi-Fi Subnet (192.168.1.10)", "192.168.1.10"),
+)
 
 @Composable
 fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAlertManager) {
@@ -116,6 +140,7 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
     var showTripLogDialog by remember { mutableStateOf(false) }
     var pendingTripDocument by remember { mutableStateOf<TripCsvDocument?>(null) }
     var voiceAlertsMuted by remember { mutableStateOf(false) }
+    var graphSelectedPids by remember { mutableStateOf(TelemetryGraphViewModel.DEFAULT_GRAPH_PIDS) }
 
     LaunchedEffect(profileStore) {
         profileCollection = runCatching { profileStore.load() }.getOrElse { DashboardProfileCollection.defaults() }
@@ -135,8 +160,15 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
     val isSimulator = (connectionState as? ConnectionState.Connected)?.transportName == "Simulator Mode"
 
     val activePidSignature = activeProfile.widgets.map { it.id to it.pidType }
-    LaunchedEffect(destination, activePidSignature) {
-        repository.setActiveWidgets(if (destination == MainDestination.DASHBOARD) activeProfile.widgets else emptyList())
+    LaunchedEffect(destination, activePidSignature, graphSelectedPids) {
+        // Graphs reuses the repository's existing active-PID scheduler and StateFlows. No new
+        // transport or polling path is introduced; only the visible chart channels are activated.
+        val visiblePids = when (destination) {
+            MainDestination.DASHBOARD -> activeProfile.widgets
+            MainDestination.GRAPHS -> graphSelectedPids.map { pid -> DashboardWidget(pidType = pid) }
+            else -> emptyList()
+        }
+        repository.setActiveWidgets(visiblePids)
     }
 
     KeepScreenAwake(enabled = destination == MainDestination.DASHBOARD && !editMode, profile = activeProfile)
@@ -164,20 +196,20 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
         }
     }
 
-    LaunchedEffect(isRecording, isSimulator, activePidSignature, destination) {
-        if (!isRecording || destination != MainDestination.DASHBOARD) return@LaunchedEffect
+    LaunchedEffect(isRecording, isSimulator, repository) {
+        if (!isRecording) return@LaunchedEffect
         if (isSimulator) {
-            // Desk simulation is intentionally sampled at 2 Hz; simulator values remain labelled.
+            // Simulator data is explicitly labelled by its ReadingSource and sampled at 2 Hz.
             while (true) {
                 delay(500L)
-                val pids = activeProfile.widgets.map { it.pidType }.distinct()
+                val pids = tripCsvLogger.activeColumns
                 tripCsvLogger.record(pids.associateWith { repository.sensorFlow(it).value })
             }
         } else {
-            // Real sessions emit after each complete serialized repository polling cycle.
+            // Keep collecting when the user opens Diagnostics/Connection; logging is not a page effect.
             repository.telemetrySnapshots.collect { snapshot ->
-                val currentPids = activeProfile.widgets.map { it.pidType }.toSet()
-                tripCsvLogger.record(snapshot.filterKeys { it in currentPids })
+                val pids = tripCsvLogger.activeColumns
+                tripCsvLogger.record(pids.associateWith { pid -> snapshot[pid] ?: repository.sensorFlow(pid).value })
             }
         }
     }
@@ -188,18 +220,16 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
             statusMessage = "Export or discard the previous trip log before starting another recording."
             return
         }
-        val activePids = activeProfile.widgets.map { it.pidType }.distinct()
-        if (activePids.isEmpty()) {
-            statusMessage = "Add at least one dashboard panel before recording a trip log."
-            return
-        }
+        val activePids = (activeProfile.widgets.map { it.pidType } + TripCsvLogger.REQUIRED_TELEMETRY_PIDS).distinct()
+        repository.setAdditionalPollPids(TripCsvLogger.REQUIRED_TELEMETRY_PIDS.toSet())
         tripCsvLogger.start(activePids)
         isRecording = true
-        statusMessage = "Trip recording started · ${activePids.size} active PID column(s)."
+        statusMessage = "Trip recording started · ${activePids.size} PID columns, including RPM/TPS, both banks' trims, MAF, voltage, and the current-window misfire PID."
     }
 
     fun stopTripRecording() {
         isRecording = false
+        repository.setAdditionalPollPids(emptySet())
         val document = tripCsvLogger.stop()
         if (document == null) {
             statusMessage = "Recording stopped; no telemetry rows were captured."
@@ -272,7 +302,8 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
                     require(decoded.widgets.all { widget ->
                         widget.xOffsetDp.isFinite() && widget.yOffsetDp.isFinite() && widget.xOffsetDp in 0f..10000f && widget.yOffsetDp in 0f..10000f &&
                             widget.widthDp.isFinite() && widget.heightDp.isFinite() && widget.widthDp in 112f..1000f && widget.heightDp in 72f..1000f &&
-                            (widget.warningThreshold == null || widget.warningThreshold.isFinite())
+                            (widget.warningThreshold == null || widget.warningThreshold.isFinite()) &&
+                            (widget.lowWarningThreshold == null || widget.lowWarningThreshold.isFinite())
                     }) { "The profile contains invalid panel positions, dimensions or thresholds." }
                     val uniqueName = if (profileCollection.profiles.any { it.name.equals(decoded.name, ignoreCase = true) }) "${decoded.name} (Import)" else decoded.name
                     val imported = decoded.copy(id = UUID.randomUUID().toString(), name = uniqueName, updatedAtEpochMillis = System.currentTimeMillis())
@@ -427,7 +458,7 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
                     modifier = Modifier.fillMaxWidth().then(
                         if (isLandscape) Modifier
                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-                            .height(64.dp)
+                            .height(72.dp)
                         else Modifier,
                     ),
                     windowInsets = if (isLandscape) WindowInsets(0, 0, 0, 0) else NavigationBarDefaults.windowInsets,
@@ -440,8 +471,14 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
                                 if (destination != page && isRecording) stopTripRecording()
                                 destination = page
                             },
-                            icon = { Text(page.compact, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black) },
-                            label = { Text(page.label, maxLines = 1) },
+                            icon = {
+                                if (page == MainDestination.GRAPHS) {
+                                    Icon(Icons.AutoMirrored.Rounded.ShowChart, contentDescription = "Graphs")
+                                } else {
+                                    Text(page.compact, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black)
+                                }
+                            },
+                            label = { Text(page.navLabel, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) },
                         )
                     }
                 }
@@ -484,7 +521,19 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
                         onReconnectChange = repository::setAutoReconnectEnabled,
                         onMessage = { statusMessage = it },
                     )
-                    MainDestination.DIAGNOSTICS -> DiagnosticsScreen(repository, connectionState, isSimulator)
+                    MainDestination.DIAGNOSTICS -> DiagnosticsScreen(
+                        repository = repository,
+                        connectionState = connectionState,
+                        isSimulator = isSimulator,
+                        onDtcFields = tripCsvLogger::updateDiagnosticFields,
+                        onMisfireFields = tripCsvLogger::updateDiagnosticFields,
+                    )
+                    MainDestination.GRAPHS -> GraphsScreen(
+                        profile = activeProfile,
+                        repository = repository,
+                        selectedPids = graphSelectedPids,
+                        onSelectedPidsChange = { graphSelectedPids = it },
+                    )
                 }
             }
         }
@@ -589,6 +638,7 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
                     }) { Text("Share…") }
                     TextButton(onClick = {
                         tripCsvLogger.cancel()
+                        repository.setAdditionalPollPids(emptySet())
                         showTripLogDialog = false
                         pendingTripDocument = null
                         statusMessage = "Trip log discarded."
@@ -649,7 +699,7 @@ private fun AddPanelDialog(
         title = { Text("Add dashboard panel") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Choose any sensor supported by the Phase 1 PID catalog.", style = MaterialTheme.typography.bodySmall)
+                Text("PID definitions are request candidates, not proof of PCM support. Unsupported or invalid replies must remain No data.", style = MaterialTheme.typography.bodySmall)
                 Box {
                     OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
                         Text("${selectedPid.displayName} (${selectedPid.unit})")
@@ -683,6 +733,67 @@ private fun ConnectionScreen(
     var pairedDevices by remember { mutableStateOf<List<BluetoothDeviceInfo>>(emptyList()) }
     var wifiHost by remember { mutableStateOf("192.168.0.10") }
     var wifiPort by remember { mutableStateOf("35000") }
+    var wifiProfileId by remember { mutableStateOf(WIFI_ADAPTER_PRESETS.first().id) }
+    var wifiMenuExpanded by remember { mutableStateOf(false) }
+    var wifiGatewayInfo by remember { mutableStateOf<WifiGatewayInfo?>(null) }
+    var isWifiRefreshing by remember { mutableStateOf(false) }
+    var isWifiConnecting by remember { mutableStateOf(false) }
+    var wifiPortStatus by remember { mutableStateOf<String?>(null) }
+
+    suspend fun refreshWifiGateway(showMessage: Boolean) {
+        isWifiRefreshing = true
+        wifiGatewayInfo = null
+        wifiPortStatus = null
+        try {
+            wifiGatewayInfo = repository.detectActiveWifiGateway()
+            if (showMessage) {
+                val gateway = wifiGatewayInfo?.gatewayIp
+                onMessage(
+                    when {
+                        wifiGatewayInfo == null -> "No active Wi-Fi network with an IPv4 address was detected. Join the OBD adapter's Wi-Fi hotspot and refresh."
+                        gateway.isNullOrBlank() -> "Wi-Fi is active, but Android did not report an IPv4 default gateway. Choose a preset or enter a custom host."
+                        else -> "Detected Wi-Fi gateway candidate $gateway. This is a host candidate, not confirmation that the OBD adapter is at that address."
+                    },
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (showMessage) onMessage("Wi-Fi detection failed: ${error.message ?: error.javaClass.simpleName}")
+        } finally {
+            isWifiRefreshing = false
+        }
+    }
+
+    LaunchedEffect(repository) { refreshWifiGateway(showMessage = false) }
+
+    val detectedGatewayIp = wifiGatewayInfo?.gatewayIp
+    val hasDetectedGateway = !detectedGatewayIp.isNullOrBlank()
+    val isManualWifi = wifiProfileId == WIFI_PROFILE_CUSTOM
+    val selectedPreset = WIFI_ADAPTER_PRESETS.firstOrNull { it.id == wifiProfileId }
+    val selectedWifiHost = when (wifiProfileId) {
+        WIFI_PROFILE_DETECTED_GATEWAY -> detectedGatewayIp.orEmpty()
+        WIFI_PROFILE_CUSTOM -> wifiHost.trim()
+        else -> selectedPreset?.host.orEmpty()
+    }
+    val selectedWifiLabel = when (wifiProfileId) {
+        WIFI_PROFILE_DETECTED_GATEWAY -> "Detected Wi-Fi gateway · ${detectedGatewayIp.orEmpty()}"
+        WIFI_PROFILE_CUSTOM -> "Custom IP / Hostname (Manual Entry)"
+        else -> selectedPreset?.label ?: WIFI_ADAPTER_PRESETS.first().label
+    }
+    val gatewaySummary = when {
+        wifiGatewayInfo == null -> "No active Wi-Fi network detected. Connect to the adapter hotspot, then tap Refresh Wi-Fi."
+        hasDetectedGateway -> buildString {
+            append("Active Wi-Fi gateway candidate: $detectedGatewayIp")
+            wifiGatewayInfo?.subnetCidr?.let { append(" · Subnet: $it") }
+            wifiGatewayInfo?.interfaceName?.let { append(" · $it") }
+        }
+        else -> buildString {
+            append("Wi-Fi network detected, but no IPv4 default gateway was exposed")
+            wifiGatewayInfo?.subnetCidr?.let { append(" · Subnet: $it") }
+        }
+    }
+
     fun loadPairedDevices() {
         scope.launch {
             runCatching { repository.getPairedBluetoothDevices() }
@@ -753,19 +864,145 @@ private fun ConnectionScreen(
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("WI-FI TCP ADAPTER", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                    OutlinedTextField(value = wifiHost, onValueChange = { wifiHost = it.take(200) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("IP address / hostname") })
-                    OutlinedTextField(value = wifiPort, onValueChange = { wifiPort = it.filter(Char::isDigit).take(5) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("TCP port") })
+                    Text(gatewaySummary, color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            onClick = { scope.launch { refreshWifiGateway(showMessage = true) } },
+                            enabled = !isWifiRefreshing && !isWifiConnecting,
+                        ) { Text(if (isWifiRefreshing) "Refreshing…" else "↻ Refresh Wi-Fi") }
+                    }
+                    Box(Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { wifiMenuExpanded = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !isWifiConnecting,
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(selectedWifiLabel, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    if (isManualWifi) "Manual TCP port · automatic probing disabled" else "Automatic TCP port detection",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                )
+                            }
+                            Text("▾")
+                        }
+                        androidx.compose.material3.DropdownMenu(
+                            expanded = wifiMenuExpanded,
+                            onDismissRequest = { wifiMenuExpanded = false },
+                        ) {
+                            if (hasDetectedGateway) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Detected Wi-Fi gateway · $detectedGatewayIp") },
+                                    onClick = {
+                                        wifiProfileId = WIFI_PROFILE_DETECTED_GATEWAY
+                                        wifiPortStatus = null
+                                        wifiMenuExpanded = false
+                                    },
+                                )
+                                HorizontalDivider()
+                            }
+                            WIFI_ADAPTER_PRESETS.forEach { preset ->
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(preset.label) },
+                                    onClick = {
+                                        wifiProfileId = preset.id
+                                        wifiPortStatus = null
+                                        wifiMenuExpanded = false
+                                    },
+                                )
+                            }
+                            HorizontalDivider()
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Custom IP / Hostname (Manual Entry)") },
+                                onClick = {
+                                    wifiProfileId = WIFI_PROFILE_CUSTOM
+                                    wifiPortStatus = null
+                                    wifiMenuExpanded = false
+                                },
+                            )
+                        }
+                    }
+                    if (isManualWifi) {
+                        OutlinedTextField(
+                            value = wifiHost,
+                            onValueChange = { wifiHost = it.take(200) },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("IP address / hostname") },
+                        )
+                        OutlinedTextField(
+                            value = wifiPort,
+                            onValueChange = { wifiPort = it.filter(Char::isDigit).take(5) },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("TCP port") },
+                        )
+                    } else {
+                        Text(
+                            "Auto-probe order: 35000 → 23 → 2000 → 8080 · 600 ms per port. A reachable TCP port is only a candidate; the VPW handshake still validates adapter communication.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                    wifiPortStatus?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (it.contains("failed", ignoreCase = true) || it.contains("No open", ignoreCase = true)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                    val manualPort = wifiPort.toIntOrNull()
                     Button(
                         onClick = {
-                            val port = wifiPort.toIntOrNull()
-                            if (wifiHost.isBlank() || port == null || port !in 1..65535) onMessage("Enter a host and a valid TCP port (1–65535).")
-                            else scope.launch {
-                                val connected = repository.connectWifi(wifiHost.trim(), port)
-                                onMessage(if (connected) "Wi-Fi TCP linked; J1850 VPW handshake completed." else "Wi-Fi TCP/VPW initialization failed. Check adapter IP, port, and power.")
+                            val host = selectedWifiHost.trim()
+                            if (host.isBlank()) {
+                                onMessage("No Wi-Fi host is available. Refresh Wi-Fi or choose a preset/custom host.")
+                            } else if (isManualWifi && (manualPort == null || manualPort !in 1..65535)) {
+                                onMessage("Enter a valid TCP port (1–65535).")
+                            } else {
+                                scope.launch {
+                                    isWifiConnecting = true
+                                    wifiPortStatus = null
+                                    try {
+                                        val port = if (isManualWifi) {
+                                            manualPort!!
+                                        } else {
+                                            onMessage("Checking standard OBD-II TCP ports on $host…")
+                                            val detectedPort = repository.detectOpenWifiPort(host)
+                                            if (detectedPort == null) {
+                                                val failure = "$host · No open TCP port found (35000, 23, 2000, 8080)."
+                                                wifiPortStatus = failure
+                                                onMessage("$failure Check that the phone is connected to the adapter's Wi-Fi network and that the adapter is powered.")
+                                                return@launch
+                                            }
+                                            detectedPort
+                                        }
+                                        val portLabel = if (isManualWifi) "Manual port" else "Auto-Port"
+                                        val detectedStatus = "$host · $portLabel: $port · TCP reachable"
+                                        wifiPortStatus = detectedStatus
+                                        val connected = repository.connectWifi(host, port)
+                                        if (connected) {
+                                            wifiPortStatus = "$host · $portLabel: $port · VPW connected"
+                                            onMessage("Wi-Fi TCP connected on port $port; SAE J1850 VPW handshake completed.")
+                                        } else {
+                                            wifiPortStatus = "$host · $portLabel: $port · VPW initialization failed"
+                                            onMessage("TCP port $port was reachable, but VPW initialization failed. Check adapter type, power, and protocol support.")
+                                        }
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (error: Exception) {
+                                        wifiPortStatus = "$host · Connection error: ${error.message ?: error.javaClass.simpleName}"
+                                        onMessage("Wi-Fi TCP connection failed: ${error.message ?: error.javaClass.simpleName}")
+                                    } finally {
+                                        isWifiConnecting = false
+                                    }
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Connect Wi-Fi TCP") }
+                        enabled = !isWifiConnecting && !isWifiRefreshing,
+                    ) { Text(if (isWifiConnecting) "Detecting / Connecting…" else if (isManualWifi) "Connect Wi-Fi TCP" else "Detect Port & Connect") }
                 }
             }
         }
@@ -784,12 +1021,85 @@ private fun ConnectionScreen(
 }
 
 @Composable
-private fun DiagnosticsScreen(repository: ObdRepository, connectionState: ConnectionState, isSimulator: Boolean) {
+private fun DiagnosticsScreen(
+    repository: ObdRepository,
+    connectionState: ConnectionState,
+    isSimulator: Boolean,
+    onDtcFields: (Map<String, String>) -> Unit,
+    onMisfireFields: (Map<String, String>) -> Unit,
+) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var dtcText by remember { mutableStateOf("DTCs have not been read yet.") }
+    var misfireText by remember { mutableStateOf("GM misfire counters have not been queried. The scan is manual and may be unsupported on this PCM calibration.") }
     var isReading by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
+    var lastDtcResults by remember { mutableStateOf<List<DtcQueryResult>?>(null) }
+    var dtcScanTimestampEpochMillis by remember { mutableStateOf<Long?>(null) }
+    var dtcScanTransportStatus by remember { mutableStateOf("Unknown") }
+    var pendingDtcReportContent by remember { mutableStateOf<String?>(null) }
+    var dtcExportMessage by remember { mutableStateOf<String?>(null) }
+    var gmMisfireReport by remember { mutableStateOf<GmMisfireReport?>(null) }
+    var gmMisfireScanAttempted by remember { mutableStateOf(false) }
+    var gmMisfireScanTimestampEpochMillis by remember { mutableStateOf<Long?>(null) }
+    var gmMisfireScanError by remember { mutableStateOf<String?>(null) }
+    var gmMisfireScanInProgress by remember { mutableStateOf(false) }
     val realConnection = connectionState is ConnectionState.Connected && !isSimulator
+
+    fun transportStatusSnapshot(): String = when (val state = connectionState) {
+        is ConnectionState.Connected -> "Connected · ${state.transportName} · ${state.protocolName}"
+        ConnectionState.Connecting -> "Connecting"
+        ConnectionState.InitializingVPW -> "Initializing SAE J1850 VPW"
+        is ConnectionState.Error -> "Connection error · ${state.message}"
+        ConnectionState.Disconnected -> "Disconnected"
+    }
+
+    fun applyDtcResults(
+        results: List<DtcQueryResult>,
+        scanTimestampEpochMillis: Long,
+        transportStatus: String,
+    ) {
+        lastDtcResults = results
+        dtcScanTimestampEpochMillis = scanTimestampEpochMillis
+        dtcScanTransportStatus = transportStatus
+        dtcText = results.joinToString("\n\n") { it.displayText() }
+        val fields = linkedMapOf<String, String>()
+        results.forEach { result ->
+            val prefix = when (result.category) {
+                DtcCategory.STORED -> "stored_dtc"
+                DtcCategory.PENDING -> "pending_dtc"
+                DtcCategory.PERMANENT -> "permanent_dtc"
+            }
+            fields.putAll(result.toCsvFields(prefix))
+        }
+        onDtcFields(fields)
+    }
+
+    val saveDtcReportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri: Uri? ->
+        val reportContent = pendingDtcReportContent
+        pendingDtcReportContent = null
+        if (uri == null) {
+            dtcExportMessage = "Save cancelled."
+        } else if (reportContent == null) {
+            dtcExportMessage = "Could not save: the prepared DTC report is no longer available."
+        } else {
+            scope.launch {
+                val saveResult = runCatching {
+                    withContext(Dispatchers.IO) {
+                        val output = context.contentResolver.openOutputStream(uri, "wt")
+                            ?: throw java.io.IOException("Android could not open the selected destination.")
+                        output.bufferedWriter(Charsets.UTF_8).use { writer -> writer.write(reportContent) }
+                    }
+                }
+                dtcExportMessage = saveResult.fold(
+                    onSuccess = { "DTC report saved successfully." },
+                    onFailure = { "Could not save DTC report: ${it.message ?: it.javaClass.simpleName}" },
+                )
+            }
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().padding(16.dp),
@@ -798,7 +1108,7 @@ private fun DiagnosticsScreen(repository: ObdRepository, connectionState: Connec
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("DIAGNOSTIC TROUBLE CODES", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge)
-                Text("Read Mode 03 stored codes from the connected PCM. Clearing sends Mode 04 and may reset readiness information.", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
+                Text("Stored/confirmed Mode 03, pending Mode 07, and permanent Mode 0A are queried separately. A failed or unsupported query is not an empty DTC list.", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
                 if (isSimulator) {
                     Text("SIMULATOR ACTIVE · DTC access disabled", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                 } else if (!realConnection) {
@@ -809,25 +1119,101 @@ private fun DiagnosticsScreen(repository: ObdRepository, connectionState: Connec
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = {
+                            val scanTimestamp = System.currentTimeMillis()
+                            val transportStatus = transportStatusSnapshot()
                             scope.launch {
                                 isReading = true
-                                dtcText = runCatching { repository.readTroubleCodes() }
-                                    .getOrElse { "DTC read failed: ${it.message ?: it.javaClass.simpleName}" }
+                                val results = runCatching { repository.readDtcResults() }
+                                results.onSuccess { applyDtcResults(it, scanTimestamp, transportStatus) }
+                                    .onFailure { error ->
+                                        val message = error.message ?: error.javaClass.simpleName
+                                        val failedResults = DtcCategory.values().map { category ->
+                                            DtcQueryResult(
+                                                category = category,
+                                                status = DtcQueryStatus.ERROR,
+                                                error = message,
+                                                timestampEpochMillis = scanTimestamp,
+                                            )
+                                        }
+                                        lastDtcResults = failedResults
+                                        dtcScanTimestampEpochMillis = scanTimestamp
+                                        dtcScanTransportStatus = transportStatus
+                                        dtcText = "DTC scan failed: $message\n\n" + failedResults.joinToString("\n\n") { it.displayText() }
+                                    }
                                 isReading = false
                             }
                         },
                         enabled = realConnection && !isReading,
                         modifier = Modifier.weight(1f),
-                    ) { Text(if (isReading) "Reading…" else "Read DTCs") }
-                    OutlinedButton(onClick = { showClearDialog = true }, enabled = realConnection, modifier = Modifier.weight(1f)) { Text("Clear codes…") }
+                    ) { Text(if (isReading) "Reading…" else "Read DTCs 03/07/0A") }
+                    OutlinedButton(onClick = { showClearDialog = true }, enabled = realConnection && !isReading, modifier = Modifier.weight(1f)) { Text("Clear codes…") }
                 }
             }
         }
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("PCM RESPONSE", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                Text(dtcText, style = MaterialTheme.typography.bodyLarge)
-                Text("No codes are generated or inferred by Vortex800. If the PCM returns no data, the result remains a read failure or No data.", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
+                Text("DTC RESULTS", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                Text(dtcText, style = MaterialTheme.typography.bodyMedium)
+                Text("Known P0300–P0308 codes have built-in descriptions. Unknown codes retain the raw code and are not suppressed. Vortex800 never clears codes automatically.", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(
+                    onClick = {
+                        val scanTimestamp = dtcScanTimestampEpochMillis
+                        val results = lastDtcResults
+                        if (scanTimestamp != null && results != null) {
+                            pendingDtcReportContent = DtcDiagnosticReportExporter.createReport(
+                                timestampEpochMillis = scanTimestamp,
+                                connectionTransportStatus = dtcScanTransportStatus,
+                                dtcResults = results,
+                                gmMisfireReport = gmMisfireReport,
+                                gmMisfireScanAttempted = gmMisfireScanAttempted,
+                                gmMisfireScanTimestampEpochMillis = gmMisfireScanTimestampEpochMillis,
+                                gmMisfireScanError = gmMisfireScanError,
+                                gmMisfireScanInProgress = gmMisfireScanInProgress,
+                            )
+                            saveDtcReportLauncher.launch(DtcDiagnosticReportExporter.defaultFileName(scanTimestamp))
+                        }
+                    },
+                    enabled = dtcScanTimestampEpochMillis != null,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("⇩  Save Detections") }
+                if (!dtcExportMessage.isNullOrBlank()) {
+                    Text(dtcExportMessage.orEmpty(), color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("GM P01 MISFIRE SNAPSHOT", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge)
+                Text("Queries current-window total DID 1200 and cylinder-specific DIDs on demand only. Counters are not continuously polled or summed into a fabricated total. Mode 06 is not decoded without a verified P01 test-ID map.", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
+                Button(
+                    onClick = {
+                        val scanTimestamp = System.currentTimeMillis()
+                        gmMisfireScanAttempted = true
+                        gmMisfireScanTimestampEpochMillis = scanTimestamp
+                        gmMisfireScanError = null
+                        gmMisfireScanInProgress = true
+                        scope.launch {
+                            isReading = true
+                            val report = runCatching { repository.readGmMisfireDiagnostics() }
+                            report.onSuccess {
+                                gmMisfireReport = it
+                                gmMisfireScanTimestampEpochMillis = it.timestampEpochMillis
+                                gmMisfireScanError = null
+                                misfireText = it.displayText()
+                                onMisfireFields(it.toCsvFields())
+                            }.onFailure {
+                                gmMisfireReport = null
+                                gmMisfireScanError = it.message ?: it.javaClass.simpleName
+                                misfireText = "GM misfire scan failed: ${gmMisfireScanError}"
+                            }
+                            gmMisfireScanInProgress = false
+                            isReading = false
+                        }
+                    },
+                    enabled = realConnection && !isReading,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (isReading) "Scanning…" else "Read GM Misfire Counters") }
+                Text(misfireText, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
@@ -836,16 +1222,21 @@ private fun DiagnosticsScreen(repository: ObdRepository, connectionState: Connec
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text("Clear diagnostic trouble codes?") },
-            text = { Text("This sends ResetTroubleCodesCommand (Mode 04) to the real PCM. Save or record the codes first. Clearing may erase readiness status. Simulator Mode is not allowed to clear codes.") },
+            text = { Text("This sends ResetTroubleCodesCommand (Mode 04) to the real PCM. Save or record codes first. Clearing may erase readiness status. Vortex800 never sends this automatically.") },
             confirmButton = {
                 TextButton(onClick = {
                     showClearDialog = false
                     scope.launch {
-                        dtcText = runCatching {
+                        isReading = true
+                        runCatching {
+                            val scanTimestamp = System.currentTimeMillis()
+                            val transportStatus = transportStatusSnapshot()
                             val clearResult = repository.clearTroubleCodes()
-                            val readBack = repository.readTroubleCodes()
-                            "$clearResult\n\nRead after clear request:\n$readBack"
-                        }.getOrElse { "DTC clear failed: ${it.message ?: it.javaClass.simpleName}" }
+                            val readBack = repository.readDtcResults()
+                            applyDtcResults(readBack, scanTimestamp, transportStatus)
+                            dtcText = "$clearResult\n\nRead after explicit clear request:\n" + readBack.joinToString("\n\n") { it.displayText() }
+                        }.onFailure { dtcText = "DTC clear failed: ${it.message ?: it.javaClass.simpleName}" }
+                        isReading = false
                     }
                 }) { Text("Send Mode 04") }
             },

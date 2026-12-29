@@ -54,7 +54,8 @@ check("digital unit badge is tappable and visible for no-data readings", "if (va
 check("progress-bar unit badge is tappable", gauges.count("Modifier.unitToggle(onToggleUnit)") >= 4)
 check("sparkline history resets when display unit changes", "historyUnit != reading.unit" in gauges and "reading.timestampEpochMillis, reading.unit" in gauges)
 check("digital extrema reset when display unit changes", "extremaUnit != reading.unit" in gauges and "reading.timestampEpochMillis, reading.unit" in gauges)
-check("warning-alert condition uses native repository reading", "currentValue = reading.value" in gauges and "currentValue > widget.warningThreshold" in gauges)
+check("warning-alert condition uses native repository reading and both threshold bounds", "currentValue = reading.value" in gauges and "widget.thresholdBreachDirection(currentValue)" in gauges)
+check("both high and low thresholds are converted only for gauge presentation", "lowWarningThreshold = DisplayUnitConverter.thresholdForDisplay(" in gauges and "warningThreshold = DisplayUnitConverter.thresholdForDisplay(" in gauges)
 check("needle/range labels use converted gauge range", "pidRange(widget.pidType, reading.unit)" in gauges and "DisplayUnitConverter.rangeForDisplay" in gauges)
 check("legacy formatCompact delegates to tested display formatter", "internal fun formatCompact(value: Double): String = DisplayUnitConverter.formatValue(value)" in gauges)
 
@@ -62,7 +63,7 @@ check("legacy formatCompact delegates to tested display formatter", "internal fu
 check("Mode 01 speed decoder continues emitting km/h", "PidType.SPEED -> a.toDouble()" in mode01)
 check("Mode 01 coolant decoder continues emitting °C", "PidType.COOLANT_TEMP, PidType.INTAKE_AIR_TEMP, PidType.AMBIENT_AIR_TEMP, PidType.ENGINE_OIL_TEMP -> a - 40.0" in mode01)
 check("raw telemetry publisher remains independent of display conversion", "DisplayUnitConverter" not in repository)
-check("CSV logger records SensorReading.value unchanged", "pid to formatNumber(value)" in logger and "DisplayUnitConverter" not in logger)
+check("CSV logger records SensorReading.value unchanged", "reading?.status == SensorStatus.VALID" in logger and "formatNumber(value)" in logger and "DisplayUnitConverter" not in logger)
 check("voice threshold manager contains no display unit conversion", "DisplayUnitConverter" not in alerts and "DisplayUnitPreferenceStore" not in alerts)
 check("simulator/polling transport contains no display unit conversion", "DisplayUnitConverter" not in transport and "DisplayUnitPreferenceStore" not in transport)
 check("four-step J1850 VPW handshake remains configured", all(token in repository for token in ("ResetAdapterCommand()", "SetEchoCommand(Switcher.OFF)", "SetLineFeedCommand(Switcher.OFF)", "SelectProtocolCommand(ObdProtocols.SAE_J1850_VPW)")))

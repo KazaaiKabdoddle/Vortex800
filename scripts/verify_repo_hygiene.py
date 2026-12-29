@@ -234,7 +234,7 @@ check("RPM title remains -5.dp and RPM readout remains 26.dp", re.search(r"if \(
 # The wrapper is absent by inheritance; don't hide it, make sure README calls it out.
 wrapper_dir = ROOT / "gradle/wrapper"
 wrapper_present = all((ROOT / name).is_file() for name in ("gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar"))
-check("missing wrapper launch files are transparently documented", wrapper_present or ("does not include" in readme and "gradle wrapper --gradle-version 9.5.0" in readme))
+check("missing wrapper launch files are transparently documented", wrapper_present or ("does not include" in readme and "gradle wrapper --gradle-version 9.9.4" in readme))
 
 failed = [name for name, ok in checks if not ok]
 print(f"\n{len(checks) - len(failed)}/{len(checks)} repository hygiene checks passed")

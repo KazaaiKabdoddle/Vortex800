@@ -1,51 +1,111 @@
-# Vortex800 v1.0.0 — Initial Release
+# Vortex800 v1.0.0 — Release Notes (Feature Set Through Phase 8)
 
-Vortex800 is a customizable Android OBD-II dashboard focused on the GM J1850 VPW / Class 2 diagnostic environment found in the 2000 Chevrolet Silverado 1500 GMT800 5.3L V8 target configuration.
+Vortex800 is an Android OBD-II dashboard and diagnostic utility for **1996–2007 GM vehicles equipped with SAE J1850 VPW / GM Class 2**. The primary target is the 2000 Chevrolet Silverado 1500 GMT800, 5.3L LM7 V8 with GM P01 PCM. This is a VPW-specific application, not a universal OBD-II scanner.
 
-## Highlights
+## Supported model years and vehicles
 
-- **Custom dashboard:** drag-and-drop panel placement and resizing, analog dials, digital readouts, progress bars, and rolling sparklines.
-- **Portrait and landscape layouts:** orientation-specific dashboard geometry and editing.
-- **Themes and colors:** five theme choices plus an HSV/hex color editor, panel-specific warning thresholds, and alert highlighting.
-- **Live OBD data:** standard Mode 01 PIDs and selected GM enhanced Mode 22 data identifiers when supported by the connected PCM calibration.
-- **GM VPW diagnostic path:** explicit SAE J1850 VPW initialization, serialized requests, and a minimum 50 ms inter-command cooldown.
-- **Voltage source fallback:** Mode 01 control-module voltage, GM ignition-1 voltage DID, and literal ELM `ATRV` response parsing when earlier sources are unavailable.
-- **Enhanced-data fallbacks:** primary GM transmission-temperature, knock-retard, oil-pressure, and misfire queries with bounded alternate-DID/cylinder-counter paths.
-- **DTC tools:** stored Mode 03 code reading and confirmed clearing.
-- **Trip recording:** timestamped CSV logging with in-app save/export/share actions.
-- **Threshold alerts:** Android TextToSpeech with tone fallback and mute control.
-- **Simulator Mode:** explicitly synthetic values for desk/UI testing, separated from live PCM readings.
-- **Unit controls:** MPH/km/h and °F/°C display preferences; raw/native sensor readings remain the basis for logging and thresholds.
-- **Updated adaptive launcher icon and edge-to-edge system-bar handling.**
+| Model year(s) | Supported application group | Coverage summary |
+|---|---|---|
+| **1999, 2000, 2001, 2002** | Primary target: GMT800 Silverado / Sierra / Tahoe / Suburban / Yukon / Escalade / Avalanche, 4.8L / 5.3L LM7 / 6.0L / 8.1L, GM P01 PCM | Implemented Mode 01 live data, Mode `03` / `07` / `0A` DTC queries, and calibration-dependent GM Mode 22 P01 enhanced PID candidates. |
+| **2003, 2004, 2005, 2006, 2007 (Classic)** | GMT800 old-body-style non-CAN trucks and SUVs, commonly GM P59 PCM | Implemented Mode 01 live data and DTC queries. Mode 22 DID availability varies by calibration. |
+| **1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007** | Other GM cars, trucks, and vans only when using SAE J1850 VPW (GM Class 2, DLC pin 2 active) | Standard implemented Mode 01 gauges, live graphs, CSV logging, voltage-range alerts, and Mode `03` / `07` / `0A` DTC queries, subject to PCM support. |
 
-## Target hardware
+**Compatibility boundary:** Only model years **1996–2007** with SAE J1850 VPW are in scope. A vehicle's model year/name does not prove the protocol; confirm VPW on the actual vehicle. The 2007 new-body-style GMT900 platform uses CAN and is not supported by the app's `ATSP2` VPW handshake. 2008+ CAN / ISO 15765-4 vehicles are not supported. SAE J1850 PWM, ISO 9141, KWP2000, and other non-VPW protocols are also outside scope.
+
+## Highlights — Phases 1–8
+
+### Core app, adapter connectivity, and live data
+
+- Kotlin / Jetpack Compose Android application with serializable dashboard profiles, persisted preferences, five theme presets, and custom HSV/hex theme colors.
+- Classic Bluetooth SPP and Wi-Fi TCP adapter transports, connection status, bounded reconnect controls, and explicitly labelled Simulator Mode.
+- Active sensor `StateFlow`s and scheduled PID collection through the existing repository. The SAE J1850 VPW initialization sequence is explicit: `ATZ` → `ATE0` → `ATL0` → `ATSP2`; no CAN/autodetect fallback is added to the handshake.
+- Serialized adapter commands with a minimum 50 ms completion-to-next-command cooldown.
+- Mode 01 decoding with strict response matching/length validation for implemented PIDs including RPM, speed, coolant temperature, TPS, MAF, fuel trims, and voltage. Correct fuel-trim mapping is `0106` STFT B1, `0107` LTFT B1, `0108` STFT B2, and `0109` LTFT B2.
+
+### Custom dashboard and layout
+
+- Drag/resize dashboard widgets with Analog Dial, Digital Number, Progress Bar, and Sparkline gauge styles.
+- Separate Portrait and Landscape widget geometry, snap-to-grid editing, saved profiles, and JSON profile import/export.
+- Five built-in themes plus custom accent/background/text color editing.
+- Per-widget MPH/km/h and °F/°C display preferences; logging and alert evaluation continue to use native repository readings.
+- Updated adaptive tachometer/V8 launcher icon and edge-to-edge system-bar handling.
+
+### Dedicated Live Telemetry Graphs tab (Phase 8)
+
+- A fourth bottom tab, **Graphs**, using the existing repository sensor StateFlows rather than a separate OBD or transport implementation.
+- Up to **1–4 simultaneous channels** selected from RPM, Speed, Coolant Temp, Voltage, STFT/LTFT Bank 1, STFT/LTFT Bank 2, MAF, Throttle, Knock Retard, and Misfires.
+- **Stacked** independent Canvas charts with channel-specific Y-axis autoscaling, current reading/status, and Min / Avg / Max statistics.
+- **Overlay** normalized 0–100% chart with color-coded lines and a legend for correlation comparison.
+- `30s`, `60s`, `3m`, and `5m` viewing windows; five-minute timestamped history; Pause / Live; paused-history scrubbing; Clear History.
+- Active theme colors and the app's existing speed/temperature unit preferences are reused. Only valid finite readings with a real source are plotted; missing/unsupported values are not converted to zero.
+
+### Smart Wi-Fi TCP selector (Phase 7)
+
+- Active Wi-Fi gateway/subnet candidate discovery and a **Refresh Wi-Fi** action.
+- Presets for ELM327/vLinker Wi-Fi, OBDLink MX Wi-Fi, Vgate iCar Wi-Fi, and the alternate `192.168.1.10` subnet.
+- Custom IP/hostname and manual TCP-port entry.
+- Automatic TCP reachability probing in order `35000`, `23`, `2000`, `8080`, with a short timeout per port. A reachable TCP listener is not proof of OBD protocol support; the VPW handshake remains the adapter validation step.
+
+### DTC diagnostics and GM-enhanced data
+
+- Separate stored/confirmed Mode `03`, pending Mode `07`, and permanent Mode `0A` DTC queries with distinct valid, empty, unsupported, no-data, and error handling.
+- Two-byte DTC decoding, multiple-code handling, duplicate suppression, P0300–P0308 descriptions, and visibility of unknown raw codes.
+- **Save Detections** exports a timestamped `.txt` snapshot with vehicle/connection context, Mode `03` / `07` / `0A` statuses and codes/descriptions, raw replies, and manual GM misfire scan results or `Not run`.
+- Manual GM Mode 22 misfire scan for the documented P01 total/current-window and per-cylinder counter candidates. Enhanced availability remains unverified until a real target PCM returns a correctly framed reply. Unsupported or malformed readings are not shown as zero.
+- Mode 06 remains un-decoded until exact P01 test-ID/component definitions and units are verified. Transmission-temperature and oil-pressure DIDs without trustworthy target calibration definitions are not treated as supported readings.
+- Clearing DTCs remains a separate user-confirmed action; no scan or export clears codes automatically.
+
+### CSV trip recording and voltage/voice alerts
+
+- Start/stop timestamped CSV trip recording and Android Save/Share export.
+- ISO timestamp, monotonic elapsed time, sensor columns, validity/status, source, last-success age/time, raw adapter response, and error reason fields where available. Essential telemetry can be captured during a recording even if a sensor gauge is not visible.
+- Missing/invalid telemetry is exported as `No data`, not fabricated zero. DTC categories and manual GM misfire details are recorded when queried.
+- Optional low/high widget thresholds and flashing alert presentation.
+- Default Control Module Voltage limits: **11.8 V low** and **15.0 V high**. Normal 13.8–14.5 V charging lies between those limits.
+- Android TextToSpeech voltage warnings distinguish **low** from **high**, with tone fallback, mute control, and per-PID cooldown.
+- Digital Number gauge `ALERT` badge sits in the header to avoid overlapping the bottom-right `MAX` readout.
+
+## Hardware requirements
 
 - Android 8.0 / API 26 or newer.
-- An adapter with actual SAE J1850 VPW / GM Class 2 support, connected by Classic Bluetooth SPP or Wi-Fi TCP as configured.
-- Initial target vehicle: 2000 Chevrolet Silverado 1500 GMT800, 5.3L V8 (LM7), GM P01 PCM. The truck's transmission/RPO configuration and PCM calibration should be confirmed before enhanced PID expectations are applied.
+- Bluetooth SPP or Wi-Fi TCP adapter with actual **SAE J1850 VPW / GM Class 2** support. CAN-only adapters are unsuitable for this protocol profile.
+- VPW data circuit available on DLC pin 2, with proper DLC power and grounds.
+- The target vehicle's actual PCM, operating system, and calibration should be identified before expecting GM-enhanced Mode 22 data.
 
-## Important compatibility notes
+## Important validation and compatibility notes
 
-- Generic Mode 01 availability and GM Mode 22 DID support vary by module and calibration. The application should display `No data` for an unsupported, missing, or invalid reply instead of inventing a measurement.
-- For the target Silverado, validate the SAE J1850 VPW command order and 50 ms minimum spacing on the actual adapter.
-- Verify voltage against the adapter's `ATRV` output and an independent reference. Charging-system voltage depends on operating conditions; use the accompanying hardware sign-off sheet to record conditions and measured results.
-- Simulator Mode is synthetic and must not be represented as live vehicle data.
-- Read and retain DTCs and test logs before intentionally clearing diagnostic codes.
+- The supported range is restricted to model years 1996–2007 **and** GM SAE J1850 VPW. The 2007 new-body GMT900 and 2008+ CAN-bus vehicles are excluded.
+- Mode 01 PID support depends on what the specific PCM reports as supported. Mode 22 DIDs are calibration-dependent. A configured DID or successful adapter command is not proof of PCM support.
+- Current GM P01 enhanced DID candidates include ignition voltage `0x1141` (`A / 10` volts), knock retard `0x11A6` (`A × 22.5 / 256` degrees), total current-window misfires `0x1200`, and current cylinder counters `0x1206`, `0x1205`, `0x1207`, `0x1208`, `0x11EA`–`0x11ED`. Their availability on the target vehicle is not claimed without raw PCM validation.
+- Mode 06 remains unavailable for P01 misfire interpretation until verified test/component mappings are documented.
+- The app's voltage alerts are configurable diagnostic warnings, not a definitive alternator/battery test. Compare voltage with adapter `ATRV`, an independent meter, and operating conditions.
+- Simulator Mode is synthetic and must not be reported as vehicle data. Preserve DTCs and logs before intentionally clearing codes.
+- Static checks and parser tests do not replace a full Android build, phone UI testing, adapter/bench PCM checks, or actual vehicle validation.
 
 ## Maintainer release checklist
 
-Before publishing this release, confirm the signed APK is attached and complete [`HARDWARE_VALIDATION_v1.0.0.md`](HARDWARE_VALIDATION_v1.0.0.md). Also verify that the official Gradle Wrapper files (`gradlew`, `gradlew.bat`, and `gradle/wrapper/gradle-wrapper.jar`) are committed so a clean clone can build with the checked-in wrapper properties.
+- [ ] Generate and commit the official Gradle Wrapper launch scripts/JAR; the source archive includes `gradle-wrapper.properties` but omits `gradlew`, `gradlew.bat`, and `gradle-wrapper.jar`.
+- [ ] Confirm the wrapper uses Gradle **9.9.4** and build with JDK 17 / Android SDK Platform 37.
+- [ ] Run the full Gradle unit-test task and static verification scripts.
+- [ ] Build and install the debug APK; test all four navigation tabs in portrait and landscape.
+- [ ] Verify Bluetooth SPP and Wi-Fi TCP connection, then verify the SAE J1850 VPW handshake on a supported adapter.
+- [ ] Validate Mode 01 readings and selected Mode 22 responses against captured raw PCM data and a trusted scan tool.
+- [ ] Verify DTC Modes `03` / `07` / `0A`, Save Detections export, manual GM misfire scan, graph behavior, voltage alerts, and CSV export on-device.
+- [ ] Complete `HARDWARE_VALIDATION_v1.0.0.md` against a supported GM VPW vehicle. Do not represent untested enhanced PIDs as supported.
+- [ ] Sign the release APK using a protected signing key. Never commit keystores, signing passwords, `keystore.properties`, or local SDK configuration.
 
-## Build
+## Build and toolchain compatibility
 
-From the repository root, after the official Gradle Wrapper has been generated and committed:
+The wrapper properties are configured for Gradle **9.9.4**. This request deliberately leaves the Kotlin plugin version catalog unchanged at Kotlin Gradle Plugin **2.4.21**. Kotlin's published compatibility table lists KGP 2.4.20–2.4.21 as fully supported through Gradle **9.7.0**, so Gradle 9.9.4 is beyond that documented fully supported range. AGP 9.3.1's minimum Gradle requirement is met, but the overall Kotlin/Gradle combination still requires a full Android Studio sync/build. If it fails, the Kotlin plugin version may need a separate authorized update; no version-catalog change is included here.
+
+After the official Gradle Wrapper files have been generated and committed, run from the repository root:
 
 ```bash
 ./gradlew assembleDebug
 ./gradlew test
 ```
 
-On Windows PowerShell, use:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat assembleDebug

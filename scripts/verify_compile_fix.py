@@ -27,7 +27,7 @@ check("Compose compiler plugin remains applied", "alias(libs.plugins.kotlin.comp
 check("Serialization plugin remains applied", "alias(libs.plugins.kotlin.serialization)" in app_gradle)
 check("Java 17 compile options remain", "sourceCompatibility = JavaVersion.VERSION_17" in app_gradle and "targetCompatibility = JavaVersion.VERSION_17" in app_gradle)
 check("delegated reading is captured to immutable local", "val currentValue = reading.value" in gauges)
-check("threshold alert compares the local value", "currentValue != null && currentValue > widget.warningThreshold" in gauges)
+check("threshold alert compares the local value against configured low/high bounds", "widget.thresholdBreachDirection(currentValue) != null" in gauges)
 check("alert still requires valid sensor status", "reading.status == SensorStatus.VALID" in gauges)
 check("no direct delegated-property smart-cast expression remains", "reading.value != null && reading.value > widget.warningThreshold" not in gauges)
 

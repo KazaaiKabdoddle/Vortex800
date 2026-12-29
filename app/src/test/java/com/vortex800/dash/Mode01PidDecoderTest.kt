@@ -1,6 +1,8 @@
 package com.vortex800.dash
 
+import com.github.eltonvs.obd.command.ObdRawResponse
 import com.vortex800.dash.model.PidType
+import com.vortex800.dash.obd.Mode01PidCommand
 import com.vortex800.dash.obd.ElmAdapterVoltageCommand
 import com.vortex800.dash.obd.ElmAdapterVoltageDecoder
 import com.vortex800.dash.obd.Mode01ValueDecoder
@@ -12,23 +14,83 @@ import org.junit.Test
 
 class Mode01PidDecoderTest {
     @Test
-    fun decodesRpmAndIgnoresOptionalElmHeaderBytes() {
-        assertEquals(1726.0, Mode01ValueDecoder.decode(PidType.RPM, "410C1AF8")!!, 0.001)
-        assertEquals(1726.0, Mode01ValueDecoder.decode(PidType.RPM, "7E804410C1AF8")!!, 0.001)
+    fun decodesRpmAndVpWHeaderedResponse() {
+        assertEquals(1726.0, Mode01ValueDecoder.decode(PidType.RPM, "41 0C 1A F8")!!, 0.001)
+        assertEquals(1726.0, Mode01ValueDecoder.decode(PidType.RPM, "48 6B 10 41 0C 1A F8")!!, 0.001)
     }
 
     @Test
-    fun decodesCoolantAndFuelTrimFromActualPayloads() {
-        assertEquals(50.0, Mode01ValueDecoder.decode(PidType.COOLANT_TEMP, "41055A")!!, 0.001)
-        assertEquals(0.0, Mode01ValueDecoder.decode(PidType.SHORT_TERM_FUEL_TRIM, "410680")!!, 0.001)
-        assertEquals(25.0, Mode01ValueDecoder.decode(PidType.THROTTLE_POSITION, "411140")!!, 0.5)
+    fun fuelTrimPidsMapToCorrectBanksAndUseStandardSignedFormula() {
+        assertEquals(0x06, PidType.SHORT_TERM_FUEL_TRIM.mode01Pid)
+        assertEquals(0x07, PidType.LONG_TERM_FUEL_TRIM.mode01Pid)
+        assertEquals(0x08, PidType.SHORT_TERM_FUEL_TRIM_BANK_2.mode01Pid)
+        assertEquals(0x09, PidType.LONG_TERM_FUEL_TRIM_BANK_2.mode01Pid)
+        assertEquals(-100.0, Mode01ValueDecoder.decode(PidType.SHORT_TERM_FUEL_TRIM, "41 06 00")!!, 0.001)
+        assertEquals(-0.78125, Mode01ValueDecoder.decode(PidType.LONG_TERM_FUEL_TRIM, "41 07 7F")!!, 0.001)
+        assertEquals(0.0, Mode01ValueDecoder.decode(PidType.SHORT_TERM_FUEL_TRIM_BANK_2, "41 08 80")!!, 0.001)
+        assertEquals(99.21875, Mode01ValueDecoder.decode(PidType.LONG_TERM_FUEL_TRIM_BANK_2, "41 09 FF")!!, 0.001)
+        assertEquals(52.34375, Mode01ValueDecoder.decode(PidType.SHORT_TERM_FUEL_TRIM, "41 06 C3")!!, 0.001)
     }
 
     @Test
-    fun decodesMafAndControlModuleVoltage() {
-        assertEquals(5.0, Mode01ValueDecoder.decode(PidType.MAF, "411001F4")!!, 0.001)
-        assertEquals(13.252, Mode01ValueDecoder.decode(PidType.VOLTAGE, "414233C4")!!, 0.001)
+    fun decodesMafAndThrottlePositionWithStandardScales() {
+        assertEquals(5.0, Mode01ValueDecoder.decode(PidType.MAF, "41 10 01 F4")!!, 0.001)
+        assertEquals(0.0, Mode01ValueDecoder.decode(PidType.MAF, "41 10 00 00")!!, 0.001)
+        assertEquals(655.35, Mode01ValueDecoder.decode(PidType.MAF, "41 10 FF FF")!!, 0.001)
+        assertEquals(0.0, Mode01ValueDecoder.decode(PidType.THROTTLE_POSITION, "41 11 00")!!, 0.001)
+        assertEquals(50.196078, Mode01ValueDecoder.decode(PidType.THROTTLE_POSITION, "41 11 80")!!, 0.001)
+        assertEquals(100.0, Mode01ValueDecoder.decode(PidType.THROTTLE_POSITION, "41 11 FF")!!, 0.001)
+    }
+
+    @Test
+    fun rejectsMalformedTruncatedMismatchedAndAmbiguousFrames() {
+        assertNull(Mode01ValueDecoder.decode(PidType.THROTTLE_POSITION, "NO DATA"))
+        assertNull(Mode01ValueDecoder.decode(PidType.THROTTLE_POSITION, "41 11"))
+        assertNull(Mode01ValueDecoder.decode(PidType.THROTTLE_POSITION, "41 11 GG"))
+        assertNull(Mode01ValueDecoder.decode(PidType.THROTTLE_POSITION, "41 0F 80"))
+        assertNull(Mode01ValueDecoder.decode(PidType.THROTTLE_POSITION, "41 11 80 01"))
+        assertNull(Mode01ValueDecoder.decode(PidType.RPM, "7F 01 12"))
+        assertNull(Mode01ValueDecoder.decode(PidType.RPM, "41 0C 1A F8\n41 0C 1B 00"))
+        assertNull(Mode01ValueDecoder.decode(PidType.RPM, "41 0C 1A F8\n41 0D 32"))
+        assertNull(Mode01ValueDecoder.decode(PidType.RPM, "48 6B 10 41 0C 1A F8 00"))
+        assertNull(Mode01ValueDecoder.decode(PidType.RPM, "NO DATA\n41 0C 1A F8"))
+        assertNull(Mode01ValueDecoder.decode(PidType.RPM, "41 0D 1A F8\n41 0C 1A F8"))
+    }
+
+    @Test
+    fun decodesCoolantAndControlModuleVoltage() {
+        assertEquals(50.0, Mode01ValueDecoder.decode(PidType.COOLANT_TEMP, "41 05 5A")!!, 0.001)
+        assertEquals(13.252, Mode01ValueDecoder.decode(PidType.VOLTAGE, "41 42 33 C4")!!, 0.001)
+        // Narrow compatibility exception for voltage raw payload-only output from a known API path.
         assertEquals(13.252, Mode01ValueDecoder.decode(PidType.VOLTAGE, "33C4")!!, 0.001)
+        assertNull(Mode01ValueDecoder.decode(PidType.VOLTAGE, "33"))
+    }
+
+    @Test
+    fun commandRejectsAmbiguousRawResponse() {
+        val command = Mode01PidCommand(PidType.THROTTLE_POSITION)
+        var threw = false
+        try {
+            command.handler(ObdRawResponse(
+                value = "41 11 80\n41 11 90",
+                elapsedTime = 0L,
+            ))
+        } catch (_: IllegalArgumentException) {
+            threw = true
+        }
+        assertTrue("ambiguous raw response must be rejected", threw)
+    }
+
+    @Test
+    fun adapterVoltageCommandRejectsNoDataResponse() {
+        val command = ElmAdapterVoltageCommand()
+        var threw = false
+        try {
+            command.handler(ObdRawResponse(value = "NO DATA", elapsedTime = 0L))
+        } catch (_: IllegalArgumentException) {
+            threw = true
+        }
+        assertTrue("No Data adapter response must not produce a voltage measurement", threw)
     }
 
     @Test
@@ -58,7 +120,7 @@ class Mode01PidDecoderTest {
     }
 
     @Test
-    fun everyPhaseOnePidHasAWorkingResponseDecoder() {
+    fun everyMode01PidHasAnExpectedLengthAndDecoder() {
         PidType.values().filter { it.mode01Pid != null }.forEach { type ->
             val pidHex = requireNotNull(type.mode01Pid).toString(16).uppercase().padStart(2, '0')
             val data = when (type) {
@@ -67,11 +129,5 @@ class Mode01PidDecoderTest {
             }
             assertNotNull(type.name, Mode01ValueDecoder.decode(type, "41$pidHex$data"))
         }
-    }
-
-    @Test
-    fun rejectsNoDataOrWrongPidWithoutInventingAValue() {
-        assertNull(Mode01ValueDecoder.decode(PidType.RPM, "NO DATA"))
-        assertNull(Mode01ValueDecoder.decode(PidType.RPM, "410D3F"))
     }
 }

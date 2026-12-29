@@ -64,61 +64,72 @@ Check standard Mode 01 PIDs using the real PCM response. Record any `No data` an
 
 ## 3. GM Mode 22 — P01 / VPW enhanced data
 
-For each query, save the request and the full raw reply, including negative responses (`7F 22 12`, `7F 22 31`) or `NO DATA`. Record which DID responded; enhanced PID support is calibration-dependent. Do not mark a DID as supported based only on a decoded value without a real reply.
+Mode 22 requests use the target VPW physical-request framing. The app temporarily selects request header `6C 10 F1`, sends `22 DID 01`, validates the matching response header `6C F1 10`, and restores the normal functional header `68 6A F1`. This is a source-level implementation requirement, not proof of support on the actual PCM. Save the exact transmitted command and full adapter reply for every test.
 
-| Item | Primary DID / request | Alternate / fallback | Raw response(s) | App value / unit | Result |
-|---|---|---|---|---|---|
-| Transmission fluid temperature | `22 19 40` | `22 11 BD` | __________________ | __________________ | ☐ Pass ☐ No data ☐ Fail |
-| Knock retard | `22 11 A6` | `22 12 5D` | __________________ | __________________ | ☐ Pass ☐ No data ☐ Fail |
-| Total misfires | `22 12 00` | Eight cylinder counters below | __________________ | __________________ | ☐ Pass ☐ No data ☐ Fail |
-| Engine oil pressure | `22 11 5C` | `22 14 70` if configured | __________________ | __________________ | ☐ Pass ☐ No data ☐ Fail |
-| Ignition-1 voltage (if used as fallback) | `22 11 41` | Adapter `ATRV` | __________________ | __________________ | ☐ Pass ☐ No data ☐ Fail |
+| Item | DID / interpretation | Source confidence before vehicle test | Raw response / app result | Result |
+|---|---|---|---|---|
+| GM ignition voltage | `0x1141`, one-byte `A / 10` volts | Definition found; target PCM unverified | ______________________________ | ☐ Pass ☐ No data ☐ Fail |
+| Knock retard | `0x11A6`, one-byte `A × 22.5 / 256` degrees | Definition found; target PCM unverified | ______________________________ | ☐ Pass ☐ No data ☐ Fail |
+| Total current-window misfire accumulator | `0x1200`, one-byte count; source says it resets about every 100 engine cycles | Definition found; target PCM unverified | ______________________________ | ☐ Pass ☐ No data ☐ Fail |
+| Cylinder 1 current counter | `0x1206` | Definition found; target PCM unverified | ______________________________ | ☐ Pass ☐ No data ☐ Fail |
+| Cylinder 2 current counter | `0x1205` | Definition found; target PCM unverified | ______________________________ | ☐ Pass ☐ No data ☐ Fail |
+| Cylinder 3 current counter | `0x1207` | Definition found; target PCM unverified | ______________________________ | ☐ Pass ☐ No data ☐ Fail |
+| Cylinder 4 current counter | `0x1208` | Definition found; target PCM unverified | ______________________________ | ☐ Pass ☐ No data ☐ Fail |
+| Cylinders 5–8 current counters | `0x11EA`, `0x11EB`, `0x11EC`, `0x11ED` | Definitions found; target PCM unverified | ______________________________ | ☐ Pass ☐ No data ☐ Fail |
+| Transmission fluid temperature | No request configured | Unsupported/unverified; do not infer `0x1940` | Not queried | ☐ Correctly withheld |
+| Engine oil pressure | No pressure conversion configured for `0x115C` | Sensor-voltage definition only; PSI scale unverified | Not queried | ☐ Correctly withheld |
+| Mode $06 misfire result | No P01 test-ID/component mapping configured | Undecoded/unverified | Not decoded | ☐ Correctly withheld |
 
-### Total misfire fallback audit
+**Important DID safeguards:** `0x11BD` was identified in the supplied data table as an EGR trip-sample count, not transmission temperature. `0x125D` has no verified knock-retard definition in the inspected source set and is not queried. `0x115C` is described as an engine-oil-pressure sensor voltage, but no trustworthy target-OSID pressure conversion was established, so the app must not present it as PSI. The `0x1200` total is a current-window accumulator, not a lifetime/historical total. Never sum partial cylinder responses or interpret missing counters as zero.
 
-The app should try `22 12 00` first. If the PCM reports unsupported / `NO DATA`, the fallback must request all eight current-cylinder counters and publish a total only when all eight readings are valid. `22 12 06` and `22 11 EA` are two of the cylinder-counter queries in this fallback, not proof by themselves that a complete total was obtained.
+### Manual cylinder-counter scan
 
-| Cylinder counter DID | Raw response | Decoded count / `No data` |
-|---|---|---:|
-| `22 12 05` | __________________________ | __________ |
-| `22 12 06` | __________________________ | __________ |
-| `22 12 07` | __________________________ | __________ |
-| `22 12 08` | __________________________ | __________ |
-| `22 11 EA` | __________________________ | __________ |
-| `22 11 EB` | __________________________ | __________ |
-| `22 11 EC` | __________________________ | __________ |
-| `22 11 ED` | __________________________ | __________ |
+The per-cylinder request set is issued only from the explicit **Read GM Misfire Counters** action; it is not added to the regular live polling loop. Record status as well as raw response for each result.
 
-All eight counters valid before publishing their sum: ☐ Pass ☐ Fail  &nbsp; Total shown / `No data`: __________________
+| Cylinder | DID | Raw response | Status / count |
+|---|---|---|---|
+| 1 | `0x1206` | __________________________ | __________________ |
+| 2 | `0x1205` | __________________________ | __________________ |
+| 3 | `0x1207` | __________________________ | __________________ |
+| 4 | `0x1208` | __________________________ | __________________ |
+| 5 | `0x11EA` | __________________________ | __________________ |
+| 6 | `0x11EB` | __________________________ | __________________ |
+| 7 | `0x11EC` | __________________________ | __________________ |
+| 8 | `0x11ED` | __________________________ | __________________ |
 
-For oil pressure, verify the app tries the pre-2005 VPW `22115C` path first. If that DID and the configured alternate both fail, the display must show `No data` rather than a guessed pressure: ☐ Pass ☐ Fail  &nbsp; Notes: _________________________________
+These counters, if answered, are a snapshot of the GM-defined current counters, not a retroactive proof of the reported startup event. A clean or unsupported result does not prove no misfire occurred.
 
-## 4. Stored DTC read (Mode 03)
+## 4. Stored, pending, and permanent DTC reading
 
-Read codes before clearing anything. Compare with a known-good scan tool if available. Record raw response, codes and status. Do not clear codes during this sign-off unless you have saved the original results and deliberately approved the clear.
+Read and save codes before clearing anything. Run the three categories separately: Mode `03` stored/confirmed, Mode `07` pending, and Mode `0A` permanent (where the module supports it). Compare results with a known-good scan tool if available. Never clear existing codes as part of this validation.
 
-| Check | Result / notes |
-|---|---|
-| Mode 03 request completed | ☐ Pass ☐ Fail |
-| Raw response | ______________________________________________________________ |
-| Stored DTCs / descriptions | ______________________________________________________________ |
-| Reference scan tool comparison | ______________________________________________________________ |
-| Codes saved before any clear | ☐ Yes ☐ No ☐ N/A |
-| Clear operation intentionally tested after saving codes? | ☐ Yes ☐ No |
+| Check | Mode 03 | Mode 07 | Mode 0A |
+|---|---|---|---|
+| Request attempted and timestamp recorded | __________ | __________ | __________ |
+| Raw response saved | __________ | __________ | __________ |
+| App distinguishes positive empty, no data, unsupported, and malformed/error | __________ | __________ | __________ |
+| Codes and descriptions displayed separately | __________ | __________ | __________ |
+| `P0300`–`P0308` raw-code/description handling checked | __________ | __________ | __________ |
+| Reference scan-tool comparison | __________ | __________ | __________ |
+
+The parser should preserve unknown raw codes with “Description unavailable.” Negative responses and timeouts must not become a successful empty DTC list. Verify that clearing is never automatic and only follows the explicit confirmation prompt; for this checklist, leave existing codes intact.
 
 ## 5. Trip CSV recording and export
 
 1. Start a trip recording with Simulator Mode OFF.
 2. Confirm recording indicator changes to active and samples arrive from the live connection.
 3. Stop recording and use the in-app Save / Export / Share action.
-4. Open the exported CSV and inspect header, timestamps, and multiple sample rows. Confirm numeric readings are raw/native-unit data rather than only the UI's converted display units.
+4. Open the exported CSV and inspect the original leading timestamp / elapsed / PID columns plus appended status, source, last-success time, raw-response, and error fields. Confirm invalid/missing values say `No data`; no placeholder number or stale value is exported as a fresh valid reading. Check the recorded essentials include RPM, TPS, both banks’ STFT/LTFT, MAF, voltage, and the currently configured total misfire value. DTC details and cylinder-counter details are only meaningful if a real DTC/misfire scan was performed. Numeric readings must be native-unit data, not only UI-converted values.
 
 | Check | Result / notes |
 |---|---|
 | Start / stop controls work | ☐ Pass ☐ Fail |
 | Exported file name and location | ______________________________________________ |
 | CSV opens successfully | ☐ Pass ☐ Fail |
-| Headers, timestamps and multiple rows present | ☐ Pass ☐ Fail |
+| Headers, ISO timestamps, monotonic elapsed time and multiple rows present | ☐ Pass ☐ Fail |
+| Status/source/freshness/raw/error fields match the live readings | ☐ Pass ☐ Fail |
+| Missing/unsupported/malformed readings export `No data`, not zero | ☐ Pass ☐ Fail |
+| Essential telemetry includes TPS, both trim banks, MAF and misfire status | ☐ Pass ☐ Fail |
 | Live readings only (no simulator values) | ☐ Pass ☐ Fail |
 | CSV reviewed / attached to test notes | ☐ Yes ☐ No |
 
@@ -142,8 +153,10 @@ Test while parked. Pick a supported PID and a safe threshold. Verify the configu
 | Gradle unit tests completed | ☐ Pass ☐ Fail ☐ Not run |
 | APK installed and opened on target Android device | ☐ Pass ☐ Fail ☐ Not run |
 | VPW handshake and 50 ms spacing verified | ☐ Pass ☐ Fail ☐ Not run |
-| Voltage and Mode 01 compared against reference | ☐ Pass ☐ Fail ☐ Not run |
-| Mode 22 supported/unsupported results recorded honestly | ☐ Pass ☐ Fail ☐ Not run |
+| Voltage, RPM, TPS, fuel trims and MAF compared against raw replies/reference | ☐ Pass ☐ Fail ☐ Not run |
+| Mode 22 supported/unsupported results recorded honestly with raw replies | ☐ Pass ☐ Fail ☐ Not run |
+| Modes 03, 07 and 0A error/empty distinctions checked | ☐ Pass ☐ Fail ☐ Not run |
+| Mode 06 remains explicitly unverified unless P01 test IDs are documented | ☐ Pass ☐ Fail ☐ Not run |
 | DTC, CSV and alert checks completed | ☐ Pass ☐ Fail ☐ Not run |
 | Outstanding issues documented | ☐ None ☐ See notes below |
 

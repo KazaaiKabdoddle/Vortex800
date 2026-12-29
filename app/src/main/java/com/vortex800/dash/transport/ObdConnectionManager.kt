@@ -7,11 +7,15 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import com.vortex800.dash.model.PidType
 import com.vortex800.dash.model.ReadingSource
 import com.vortex800.dash.model.SensorReading
 import com.vortex800.dash.model.SensorStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,6 +26,7 @@ import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.UUID
@@ -31,6 +36,13 @@ import kotlin.random.Random
 
 /** Bluetooth metadata safe to present in a Compose device picker. */
 data class BluetoothDeviceInfo(val name: String, val address: String)
+
+/** Current IPv4 Wi-Fi route information. The gateway is a host candidate, not proof of an OBD adapter. */
+data class WifiGatewayInfo(
+    val gatewayIp: String?,
+    val subnetCidr: String?,
+    val interfaceName: String?,
+)
 
 sealed interface ConnectionTarget {
     data class BluetoothSpp(val address: String) : ConnectionTarget
@@ -107,6 +119,92 @@ class ObdConnectionManager(context: Context) {
         }
     }
 
+    /**
+     * Reads the gateway and local subnet from Android's Wi-Fi LinkProperties.
+     * The active Wi-Fi default network is preferred; other connected Wi-Fi networks are checked
+     * as a fallback so a no-internet OBD hotspot can still be discovered.
+     */
+    @Suppress("DEPRECATION") // allNetworks is a one-shot fallback for connected Wi-Fi hotspots without default internet routing.
+    fun detectActiveWifiGateway(): WifiGatewayInfo? {
+        val connectivityManager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return null
+
+        val networks = mutableListOf<Network>()
+        connectivityManager.activeNetwork?.let(networks::add)
+        connectivityManager.allNetworks.forEach { network ->
+            if (network !in networks) networks += network
+        }
+
+        for (network in networks) {
+            val capabilities = connectivityManager.getNetworkCapabilities(network) ?: continue
+            if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue
+            // Do not mistake a VPN's virtual route for the phone's underlying Wi-Fi gateway.
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+
+            val linkProperties = connectivityManager.getLinkProperties(network) ?: continue
+            val gatewayCandidate = linkProperties.routes
+                .firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }
+                ?.gateway as? Inet4Address
+            val gateway = gatewayCandidate?.takeIf {
+                !it.isAnyLocalAddress && !it.isLoopbackAddress && !it.isMulticastAddress
+            }
+            val localAddress = linkProperties.linkAddresses
+                .firstOrNull { it.address is Inet4Address }
+            val subnet = localAddress?.let { address ->
+                ipv4SubnetCidr(address.address as Inet4Address, address.prefixLength)
+            }
+
+            if (gateway != null || localAddress != null) {
+                return WifiGatewayInfo(
+                    gatewayIp = gateway?.hostAddress,
+                    subnetCidr = subnet,
+                    interfaceName = linkProperties.interfaceName,
+                )
+            }
+        }
+        return null
+    }
+
+    /**
+     * Performs short TCP connect probes only. It does not send OBD commands and does not replace
+     * openWifi(): the selected port is handed to the existing Socket-based connection pipeline.
+     */
+    suspend fun detectOpenWifiPort(host: String): Int? = withContext(Dispatchers.IO) {
+        val normalizedHost = host.trim()
+        require(normalizedHost.isNotEmpty()) { "Enter a Wi-Fi adapter IP address or hostname." }
+
+        for (port in WIFI_TCP_PORT_CANDIDATES) {
+            val isReachable = try {
+                Socket().use { probeSocket ->
+                    probeSocket.connect(InetSocketAddress(normalizedHost, port), WIFI_TCP_PORT_PROBE_TIMEOUT_MS)
+                }
+                true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            if (isReachable) return@withContext port
+        }
+        null
+    }
+
+    private fun ipv4SubnetCidr(address: Inet4Address, prefixLength: Int): String? {
+        if (prefixLength !in 0..32) return null
+        val octets = address.hostAddress?.split('.')?.mapNotNull { it.toIntOrNull() } ?: return null
+        if (octets.size != 4) return null
+        val ip = (octets[0] shl 24) or (octets[1] shl 16) or (octets[2] shl 8) or octets[3]
+        val mask = if (prefixLength == 0) 0 else (-1 shl (32 - prefixLength))
+        val network = ip and mask
+        val networkText = listOf(
+            (network ushr 24) and 0xFF,
+            (network ushr 16) and 0xFF,
+            (network ushr 8) and 0xFF,
+            network and 0xFF,
+        ).joinToString(".")
+        return "$networkText/$prefixLength"
+    }
+
     suspend fun openWifi(host: String, port: Int): ObdTransportSession = withContext(Dispatchers.IO) {
         val normalizedHost = host.trim()
         require(normalizedHost.isNotEmpty()) { "Enter a Wi-Fi adapter IP address or hostname." }
@@ -167,6 +265,8 @@ class ObdConnectionManager(context: Context) {
     companion object {
         const val DEFAULT_WIFI_HOST = "192.168.0.10"
         const val DEFAULT_WIFI_PORT = 35000
+        val WIFI_TCP_PORT_CANDIDATES: List<Int> = listOf(35000, 23, 2000, 8080)
+        const val WIFI_TCP_PORT_PROBE_TIMEOUT_MS = 600
         const val BLUETOOTH_SPP_UUID = "00001101-0000-1000-8000-00805F9B34FB"
         private val SPP_UUID: UUID = UUID.fromString(BLUETOOTH_SPP_UUID)
         private const val CONNECT_TIMEOUT_MS = 8_000

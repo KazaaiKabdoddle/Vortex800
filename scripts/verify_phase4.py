@@ -31,27 +31,26 @@ check("release version is 1.0.0 / versionCode 4", 'versionName = "1.0.0"' in a a
 check("namespace and applicationId stay com.vortex800.dash", 'namespace = "com.vortex800.dash"' in a and 'applicationId = "com.vortex800.dash"' in a)
 check("core-ktx/FileProvider dependency is explicit", "androidx-core-ktx" in read("gradle/libs.versions.toml") and "libs.androidx.core.ktx" in a)
 
-# Mode 22 data identifier definitions and formulas.
-for name, did in (("TRANS_FLUID_TEMP", "0x1940, 0x11BD"), ("ENGINE_OIL_PRESSURE", "0x115C"), ("KNOCK_RETARD", "0x11A6"), ("TOTAL_MISFIRES", "0x1206, 0x11EA")):
-    line = next((ln for ln in widget_model.splitlines() if ln.strip().startswith(name + "(")), "")
-    check(f"{name} Mode 22 DIDs are declared", "listOf(" + did + ")" in line)
-check("custom Mode22GmPidCommand extends ObdCommand and emits mode 22", "class Mode22GmPidCommand" in mode22 and "ObdCommand()" in mode22 and 'override val mode: String = "22"' in mode22)
-check("transmission temperature conversion is implemented", "((firstByte - 40.0) * 1.8) + 32.0" in mode22)
-check("oil-pressure scale factor is implemented", "firstByte * 0.578" in mode22)
-check("VPW knock-retard formula and alternate fallback scale are implemented", "(22.5 * firstByte) / 256.0" in mode22 and "firstByte / 16.0" in mode22)
-check("misfire unsigned byte/word parsing is implemented", "payload.substring(0, 4).toIntOrNull(16)?.toDouble()" in mode22 and "firstByte.toDouble()" in mode22)
-check("Mode 22 negative responses / malformed payload can be rejected while payload-only misfire bytes are supported", "compact.contains(\"7F22\")" in mode22 and "if (compact.length !in expectedLengths" in mode22 and "payload.length < 2" in mode22)
-check("repository routes enhanced sensors through ordered per-PID DID candidates", "val candidateDids = GmMode22Dids.candidatesFor(pid)" in repository and "for (did in candidateDids)" in repository and "Mode22GmPidCommand(pid, did)" in repository)
-check("Mode 22 commands use the same 50 ms serialized queue", "executeCommand { connection ->" in repository and "MIN_INTER_COMMAND_DELAY_MS = 50L" in repository)
-check("active-PID polling rechecks widgets before transmission", "mutableActiveWidgets.value.none { it.pidType == pid }" in repository)
+# GM Mode 22 data definitions are conservative and target-P01-specific.
+check("transmission temperature and oil pressure remain unverified without guesses", "TRANS_FLUID_TEMP(null" in widget_model and "ENGINE_OIL_PRESSURE(null" in widget_model and "PidType.ENGINE_OIL_PRESSURE, PidType.TRANS_FLUID_TEMP -> emptyList()" in mode22)
+check("documented voltage DID 1141 uses byte / 10 conversion", "IGNITION_1_VOLTAGE = 0x1141" in mode22 and "PidType.VOLTAGE -> a / 10.0" in mode22)
+check("documented knock DID 11A6 uses 22.5/256 and no unsupported fallback", "KNOCK_RETARD_VPW = 0x11A6" in mode22 and "(22.5 * a) / 256.0" in mode22 and "0x125D" not in mode22)
+check("current-window total misfire DID 1200 is the sole normal-polled total", "TOTAL_MISFIRES = 0x1200" in mode22 and "PidType.TOTAL_MISFIRES -> listOf(TOTAL_MISFIRES)" in mode22)
+check("cylinder mappings use the supplied P01 definition order", "0x1206, 0x1205, 0x1207, 0x1208" in mode22 and all(x in mode22 for x in ("0x11EA", "0x11EB", "0x11EC", "0x11ED")))
+check("GM P01 Mode 22 uses a physical VPW header and single-response suffix", 'executeRawAdapterCommandLocked("ATSH6C10F1")' in repository and 'executeRawAdapterCommandLocked("22${didHex}01")' in repository)
+check("functional VPW header is restored after enhanced request", 'executeRawAdapterCommandLocked("ATSH686AF1")' in repository and "withContext(NonCancellable)" in repository)
+check("Mode 22 decoder validates exact positive service, DID, header, and byte length", 'val positiveMarker = "62$didHex"' in mode22 and 'line.substring(0, index) != "6CF110"' in mode22 and "tail.length != 2" in mode22)
+check("Mode 22 decoder rejects negative, mismatched, duplicate, and unheaded payload-only data", 'line.startsWith("7F22")' in mode22 and "anyPositiveMarker != positiveMarker" in mode22 and "frames.size != 1" in mode22)
+check("unsupported cylinder/pressure/temperature identifiers are never polled by routine dashboard fallback", "pollTotalMisfires" not in repository and "currentMisfireCylinderDids.forEachIndexed" in repository and "readGmMisfireDiagnostics" in repository)
+check("active widget and trip-required PID status is checked before polling", "isPidRequiredForPolling(pid)" in repository and "MIN_INTER_COMMAND_DELAY_MS = 50L" in repository)
 check("strict four-step SAE J1850 VPW handshake remains unchanged", all(x in repository for x in ("ResetAdapterCommand()", "SetEchoCommand(Switcher.OFF)", "SetLineFeedCommand(Switcher.OFF)", "SelectProtocolCommand(ObdProtocols.SAE_J1850_VPW)")))
-check("simulator provides ranges for all four new sensors", all(x in manager for x in ("PidType.TRANS_FLUID_TEMP ->", "PidType.ENGINE_OIL_PRESSURE ->", "PidType.KNOCK_RETARD ->", "PidType.TOTAL_MISFIRES ->")))
+check("simulator values remain explicitly separate from real responses", "ReadingSource.SIMULATOR" in manager and "SYNTHETIC VALUES — NOT PCM DATA" in app_ui)
 
 # CSV logger and Android export/share flow.
 check("CSV logger uses in-memory row buffers and no DataStore", "private val rows = mutableListOf<TripCsvRow>()" in logger and "import androidx.datastore" not in logger and "preferencesDataStore" not in logger)
 check("CSV output contains ISO timestamp, elapsed time and PID columns", all(x in logger for x in ("ISO_Timestamp", "Elapsed_Sec", "DateTimeFormatter.ISO_INSTANT", "columns.map(PidType::name)")))
 check("filename follows Vortex800_Log timestamp naming", '"Vortex800_Log_$filenameTimestamp.csv"' in logger)
-check("invalid or missing sensor readings become empty cells", "reading.status == SensorStatus.VALID" in logger and "row.values[pid].orEmpty()" in logger)
+check("invalid or unsupported sensor readings export No data rather than a numeric value", 'else "No data"' in logger and "SensorStatus.VALID.name" in logger and "numericValue.isFinite()" in logger)
 check("dashboard offers REC/STOP and 2 Hz simulation logging", '"■ STOP" else "● REC"' in app_ui and "delay(500L)" in app_ui and "telemetrySnapshots.collect" in app_ui)
 check("Save CSV uses Android CreateDocument picker", 'CreateDocument("text/csv")' in app_ui and "tripCsvSaveLauncher.launch(document.fileName)" in app_ui)
 check("Share CSV uses ACTION_SEND with FileProvider URI", "Intent.ACTION_SEND" in app_ui and "FileProvider.getUriForFile" in app_ui and "Intent.EXTRA_STREAM" in app_ui)
@@ -59,8 +58,8 @@ check("manifest declares restricted cache FileProvider paths", "${applicationId}
 
 # Threshold alerts.
 check("native TextToSpeech and ToneGenerator fallback exist", "TextToSpeech(appContext)" in alerts and "ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80)" in alerts)
-check("threshold alerts require widget opt-in and Drive Mode", "it.flashRedAboveThreshold && it.warningThreshold != null" in alerts and "if (!driveMode || muted || isClosed) return" in alerts)
-check("30-second cooldown is tracked per PID", "ALERT_COOLDOWN_MS = 30_000L" in alerts and "lastAlertAtElapsedMs[pid]" in alerts)
+check("threshold alerts require widget opt-in and Drive Mode and evaluate low/high bounds", "filter { it.flashRedAboveThreshold }" in alerts and "widget.thresholdBreachDirection(value)" in alerts and "if (!driveMode || muted || isClosed) return" in alerts)
+check("30-second cooldown is tracked per PID", "ALERT_COOLDOWN_MS = 30_000L" in alerts and "lastAlertAtElapsedMs[breach.pid]" in alerts)
 check("speaker mute toggle is in dashboard toolbar", '"🔇" else "🔊"' in app_ui and "thresholdAlertManager.setMuted(voiceAlertsMuted)" in app_ui)
 check("onDestroy closes ThresholdAlertManager and TTS resources", "thresholdAlertManager.close()" in main_activity and "textToSpeech?.shutdown()" in alerts)
 

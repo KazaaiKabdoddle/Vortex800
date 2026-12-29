@@ -8,6 +8,8 @@ import com.vortex800.dash.model.DashboardWidget
 import com.vortex800.dash.model.PidType
 import com.vortex800.dash.model.SensorReading
 import com.vortex800.dash.model.SensorStatus
+import com.vortex800.dash.model.ThresholdBreachDirection
+import com.vortex800.dash.model.thresholdBreachDirection
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -23,7 +25,8 @@ class ThresholdAlertManager(context: Context) : AutoCloseable {
         ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80)
     }.getOrNull()
     private val lastAlertAtElapsedMs = mutableMapOf<PidType, Long>()
-    private var pidsCurrentlyAboveThreshold: Set<PidType> = emptySet()
+    private data class ActiveThresholdBreach(val pid: PidType, val direction: ThresholdBreachDirection)
+    private var activeThresholdBreaches: Set<ActiveThresholdBreach> = emptySet()
 
     init {
         textToSpeech = runCatching {
@@ -55,32 +58,35 @@ class ThresholdAlertManager(context: Context) : AutoCloseable {
         readings: Map<PidType, SensorReading>,
         driveMode: Boolean,
     ) {
-        val aboveNow = widgets.asSequence()
-            .filter { it.flashRedAboveThreshold && it.warningThreshold != null }
+        val breachesNow = widgets.asSequence()
+            .filter { it.flashRedAboveThreshold }
             .mapNotNull { widget ->
                 val value = readings[widget.pidType]?.takeIf { it.status == SensorStatus.VALID }?.value
-                if (value != null && value.isFinite() && value > widget.warningThreshold!!) widget.pidType else null
+                widget.thresholdBreachDirection(value)?.let { direction ->
+                    ActiveThresholdBreach(widget.pidType, direction)
+                }
             }
             .toSet()
-        val crossedAbove = aboveNow - pidsCurrentlyAboveThreshold
-        pidsCurrentlyAboveThreshold = aboveNow
+        val newlyBreached = breachesNow - activeThresholdBreaches
+        activeThresholdBreaches = breachesNow
         if (!driveMode || muted || isClosed) return
 
-        crossedAbove.forEach { pid ->
-            val reading = readings[pid] ?: return@forEach
+        newlyBreached.forEach { breach ->
+            val reading = readings[breach.pid] ?: return@forEach
+            val value = reading.value?.takeIf { it.isFinite() } ?: return@forEach
             val now = android.os.SystemClock.elapsedRealtime()
             synchronized(lock) {
-                val previous = lastAlertAtElapsedMs[pid]
+                val previous = lastAlertAtElapsedMs[breach.pid]
                 if (previous != null && now - previous < ALERT_COOLDOWN_MS) return@synchronized
-                lastAlertAtElapsedMs[pid] = now
-                speakOrBeep(pid, reading.value ?: return@synchronized)
+                lastAlertAtElapsedMs[breach.pid] = now
+                speakOrBeep(breach.pid, value, breach.direction)
             }
         }
     }
 
-    private fun speakOrBeep(pid: PidType, value: Double) {
+    private fun speakOrBeep(pid: PidType, value: Double, direction: ThresholdBreachDirection) {
         if (muted || isClosed) return
-        val message = alertMessage(pid, value)
+        val message = alertMessage(pid, value, direction)
         val tts = textToSpeech
         val speechStarted = textToSpeechReady && tts != null && runCatching {
             tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, "vortex800-threshold-${pid.name}") != TextToSpeech.ERROR
@@ -88,8 +94,16 @@ class ThresholdAlertManager(context: Context) : AutoCloseable {
         if (!speechStarted) runCatching { toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, FALLBACK_TONE_MS) }
     }
 
-    private fun alertMessage(pid: PidType, value: Double): String {
+    private fun alertMessage(pid: PidType, value: Double, direction: ThresholdBreachDirection): String {
         val rounded = value.roundToInt()
+        if (pid == PidType.VOLTAGE) {
+            val voltage = String.format(Locale.US, "%.1f", value)
+            val directionLabel = if (direction == ThresholdBreachDirection.LOW) "low" else "high"
+            return "Warning: Control Module Voltage $directionLabel, $voltage volts"
+        }
+        if (direction == ThresholdBreachDirection.LOW) {
+            return "Warning: ${pid.displayName} low, $rounded ${pid.unit}"
+        }
         return when (pid) {
             PidType.TRANS_FLUID_TEMP -> "Warning: Transmission temperature $rounded degrees Fahrenheit"
             PidType.COOLANT_TEMP -> "Warning: Coolant temperature high"
@@ -110,7 +124,7 @@ class ThresholdAlertManager(context: Context) : AutoCloseable {
             textToSpeech = null
             runCatching { toneGenerator?.release() }
             lastAlertAtElapsedMs.clear()
-            pidsCurrentlyAboveThreshold = emptySet()
+            activeThresholdBreaches = emptySet()
         }
     }
 

@@ -65,7 +65,7 @@ check("Bluetooth SPP UUID is correct", '00001101-0000-1000-8000-00805F9B34FB' in
 check("Wi-Fi TCP defaults are correct", 'DEFAULT_WIFI_HOST = "192.168.0.10"' in manager and "DEFAULT_WIFI_PORT = 35000" in manager)
 check("permission checks include Connect and Scan", "Manifest.permission.BLUETOOTH_CONNECT" in manager and "Manifest.permission.BLUETOOTH_SCAN" in manager and "checkSelfPermission" in manager)
 check("per-PID StateFlow map is exposed", "Map<PidType, StateFlow<SensorReading>>" in repository)
-check("active widget PID polling and just-before-TX recheck exist", "mutableActiveWidgets.value.map { it.pidType }.distinct()" in repository and "mutableActiveWidgets.value.none { it.pidType == pid }" in repository)
+check("active widget PID polling and just-before-TX recheck exist", "mutableActiveWidgets.value.map { it.pidType } + mutableAdditionalPollPids.value" in repository and "isPidRequiredForPolling(pid)" in repository)
 check("simulator emits every enum PID", "PidType.values().forEach { pid ->" in manager and "ReadingSource.SIMULATOR" in manager)
 check("stored DTC and Mode 04 commands are exposed", "TroubleCodesCommand()" in repository and "ResetTroubleCodesCommand()" in repository)
 check("DTC methods reject simulator mode", 'current.transportName != "Simulator Mode"' in repository)

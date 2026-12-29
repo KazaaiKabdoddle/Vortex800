@@ -56,6 +56,7 @@ internal fun WidgetEditorSheet(
     var selectedPid by remember(widget.id) { mutableStateOf(widget.pidType) }
     var selectedStyle by remember(widget.id) { mutableStateOf(widget.gaugeStyle) }
     var thresholdText by remember(widget.id) { mutableStateOf(widget.warningThreshold?.let(::formatCompact).orEmpty()) }
+    var lowThresholdText by remember(widget.id) { mutableStateOf(widget.lowWarningThreshold?.let(::formatCompact).orEmpty()) }
     var flashRed by remember(widget.id) { mutableStateOf(widget.flashRedAboveThreshold) }
     var useGlobal by remember(widget.id) { mutableStateOf(widget.useGlobalTheme) }
     var accentHex by remember(widget.id) { mutableStateOf(widget.accentColorHex) }
@@ -77,13 +78,21 @@ internal fun WidgetEditorSheet(
                 onValueChange = { thresholdText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == '-' }.take(12) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text("Flash red above threshold (${selectedPid.unit})") },
-                supportingText = { Text("Leave blank to disable the numeric threshold. Values use the PID's native units.") },
+                label = { Text("High Warning Threshold (${selectedPid.unit})") },
+                supportingText = { Text("Leave blank to disable the upper limit. Values use the PID's native units.") },
+            )
+            OutlinedTextField(
+                value = lowThresholdText,
+                onValueChange = { lowThresholdText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == '-' }.take(12) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Low Warning Threshold (${selectedPid.unit})") },
+                supportingText = { Text("Leave blank to disable the lower limit. Values use the PID's native units.") },
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Flash red above threshold")
-                    Text("Highlight this panel when the reading exceeds the limit.", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
+                    Text("Flash red at warning limits")
+                    Text("Highlight this panel when either warning limit is reached.", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked = flashRed, onCheckedChange = { flashRed = it })
             }
@@ -108,6 +117,7 @@ internal fun WidgetEditorSheet(
                             pidType = selectedPid,
                             gaugeStyle = selectedStyle,
                             warningThreshold = thresholdText.toDoubleOrNull(),
+                            lowWarningThreshold = lowThresholdText.toDoubleOrNull(),
                             flashRedAboveThreshold = flashRed,
                             useGlobalTheme = useGlobal,
                             accentColorHex = accentHex,

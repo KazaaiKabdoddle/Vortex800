@@ -60,6 +60,7 @@ import com.vortex800.dash.model.SensorReading
 import com.vortex800.dash.model.SensorStatus
 import com.vortex800.dash.model.SpeedDisplayUnit
 import com.vortex800.dash.model.TemperatureDisplayUnit
+import com.vortex800.dash.model.thresholdBreachDirection
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import kotlin.math.cos
@@ -109,14 +110,17 @@ internal fun GaugePanel(
         warningThreshold = DisplayUnitConverter.thresholdForDisplay(
             widget.pidType, widget.warningThreshold, speedUnit, temperatureUnit,
         ),
+        lowWarningThreshold = DisplayUnitConverter.thresholdForDisplay(
+            widget.pidType, widget.lowWarningThreshold, speedUnit, temperatureUnit,
+        ),
     )
     val accent = if (widget.useGlobalTheme) hexToColor(profile.globalAccentColorHex) else hexToColor(widget.accentColorHex)
     val background = if (widget.useGlobalTheme) hexToColor(profile.globalBackgroundColorHex) else hexToColor(widget.backgroundColorHex)
     val text = if (widget.useGlobalTheme) hexToColor(profile.globalTextColorHex) else hexToColor(widget.textColorHex)
     // Snapshot the delegated StateFlow value so Kotlin can safely smart-cast the nullable Double.
     val currentValue = reading.value
-    val isAlert = widget.flashRedAboveThreshold && widget.warningThreshold != null &&
-        reading.status == SensorStatus.VALID && currentValue != null && currentValue > widget.warningThreshold
+    val isAlert = widget.flashRedAboveThreshold && reading.status == SensorStatus.VALID &&
+        widget.thresholdBreachDirection(currentValue) != null
     val flash by rememberInfiniteTransition(label = "threshold-${widget.id}").animateFloat(
         initialValue = 0.35f,
         targetValue = 1f,
@@ -135,11 +139,23 @@ internal fun GaugePanel(
         Box(Modifier.fillMaxSize().padding(if (editMode) 4.dp else 8.dp)) {
             when (widget.gaugeStyle) {
                 GaugeStyle.ANALOG_DIAL -> AnalogDialGauge(displayWidget, displayReading, alertAccent, text, onToggleUnit, modifier = Modifier.fillMaxSize())
-                GaugeStyle.DIGITAL_NUMBER -> DigitalNumberGauge(displayWidget, displayReading, alertAccent, text, onToggleUnit, modifier = Modifier.fillMaxSize())
+                GaugeStyle.DIGITAL_NUMBER -> DigitalNumberGauge(displayWidget, displayReading, alertAccent, text, onToggleUnit, isAlert, flash, modifier = Modifier.fillMaxSize())
                 GaugeStyle.PROGRESS_BAR -> ProgressBarGauge(displayWidget, displayReading, alertAccent, text, onToggleUnit, modifier = Modifier.fillMaxSize())
                 GaugeStyle.SPARKLINE_GRAPH -> SparklineGauge(displayWidget, displayReading, alertAccent, text, onToggleUnit, modifier = Modifier.fillMaxSize())
             }
-            if (isAlert) {
+            if (displayReading.status != SensorStatus.VALID && !displayReading.errorMessage.isNullOrBlank()) {
+                Text(
+                    displayReading.errorMessage.take(112),
+                    color = text,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                        .background(background.copy(alpha = 0.94f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            }
+            if (isAlert && widget.gaugeStyle != GaugeStyle.DIGITAL_NUMBER) {
                 Text(
                     "ALERT",
                     color = Color.White,
@@ -251,6 +267,8 @@ private fun DigitalNumberGauge(
     accent: Color,
     textColor: Color,
     onToggleUnit: (() -> Unit)?,
+    isAlert: Boolean,
+    alertFlashAlpha: Float,
     modifier: Modifier,
 ) {
     var sessionMin by remember(widget.id, widget.pidType) { mutableStateOf<Double?>(null) }
@@ -272,7 +290,27 @@ private fun DigitalNumberGauge(
     }
     val valid = reading.status == SensorStatus.VALID && reading.value != null
     Column(modifier, verticalArrangement = Arrangement.SpaceBetween) {
-        Text(widget.pidType.displayName.uppercase(Locale.US), color = textColor.copy(alpha = 0.75f), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                widget.pidType.displayName.uppercase(Locale.US),
+                modifier = Modifier.weight(1f),
+                color = textColor.copy(alpha = 0.75f),
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (isAlert) {
+                Text(
+                    "ALERT",
+                    color = Color.White,
+                    fontWeight = FontWeight.Black,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.clip(RoundedCornerShape(4.dp))
+                        .background(Color(0xFFD40012).copy(alpha = alertFlashAlpha)).padding(horizontal = 5.dp, vertical = 2.dp),
+                )
+            }
+        }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(displayValue(reading), color = accent, fontWeight = FontWeight.Black, style = MaterialTheme.typography.headlineMedium, maxLines = 1)
             if (valid || onToggleUnit != null) Text(
@@ -427,6 +465,7 @@ private fun SparklineGauge(
 
 private fun displayValue(reading: SensorReading): String = when {
     reading.status == SensorStatus.NO_DATA -> "No data"
+    reading.status == SensorStatus.UNSUPPORTED -> "Unsupported"
     reading.status == SensorStatus.ERROR -> "Error"
     reading.status != SensorStatus.VALID || reading.value == null -> "—"
     else -> formatCompact(reading.value)
@@ -434,6 +473,7 @@ private fun displayValue(reading: SensorReading): String = when {
 
 private fun statusUnit(reading: SensorReading): String = when (reading.status) {
     SensorStatus.NO_DATA -> "NO DATA"
+    SensorStatus.UNSUPPORTED -> "UNSUPPORTED"
     SensorStatus.ERROR -> "FAULT"
     SensorStatus.WAITING -> "WAITING"
     SensorStatus.VALID -> reading.unit
