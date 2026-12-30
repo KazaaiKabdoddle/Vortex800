@@ -1,7 +1,7 @@
 <p align="center">
   <img src="Vortex800.png" alt="Vortex800 — OBD-II Diagnostic Power at Your Fingertips" width="800">
 </p>
->> Built for personal use because you shouldn't have to pay big tech companies or monthly subscriptions just to read live telemetry, graph sensors, and diagnose your own truck. Free and open-source for everyone. <<
+Built for personal use because you shouldn't have to pay big tech companies or monthly subscriptions just to read live telemetry, graph sensors, and diagnose your own truck. Free and open-source for everyone.
 
 # Vortex800
 
