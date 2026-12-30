@@ -22,9 +22,9 @@ def check(name, condition):
 # Navigation and screen routing.
 check("Graphs is a fourth bottom-navigation destination", 'GRAPHS("Graphs", "GRAPHS", "GRAPHS")' in APP)
 check("Graphs tab uses auto-mirrored rounded ShowChart icon", "Icons.AutoMirrored.Rounded.ShowChart" in APP and "androidx.compose.material.icons.automirrored.rounded.ShowChart" in APP)
-check("all four destinations are enumerated by bottom navigation", "MainDestination.values().forEach" in APP and all(x in APP for x in ("DASHBOARD", "CONNECTION", "DIAGNOSTICS", "GRAPHS")))
+check("all five destinations are enumerated by bottom navigation", "MainDestination.values().forEach" in APP and all(x in APP for x in ("DASHBOARD", "CONNECTION", "DIAGNOSTICS", "GRAPHS", "TERMINAL")))
 check("short bottom labels do not wrap", "page.navLabel, maxLines = 1, softWrap = false" in APP)
-check("landscape bottom navigation has added vertical room for four items", ".height(72.dp)" in APP)
+check("landscape bottom navigation has added vertical room and weighted sizing for five items", ".height(72.dp)" in APP and "modifier = Modifier.weight(1f)" in APP)
 check("Graphs destination routes to the dedicated screen", "MainDestination.GRAPHS -> GraphsScreen(" in APP)
 
 # New screen reads existing repository sensor StateFlows.

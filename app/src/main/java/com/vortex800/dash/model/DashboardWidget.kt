@@ -82,6 +82,8 @@ enum class PidType(
     THROTTLE_POSITION(0x11, "Throttle Position", "%"),
     O2_VOLTAGE_B1S1(0x14, "O2 Sensor B1S1", "V"),
     O2_VOLTAGE_B2S1(0x18, "O2 Sensor B2S1", "V"),
+    COMMANDED_EGR(0x2C, "Commanded EGR", "%"),
+    EGR_ERROR(0x2D, "EGR Error", "%"),
     FUEL_LEVEL(0x2F, "Fuel Level", "%"),
     BAROMETRIC_PRESSURE(0x33, "Barometric Pressure", "kPa"),
     VOLTAGE(0x42, "Control Module Voltage", "V"),
@@ -103,6 +105,8 @@ enum class PidType(
     val shortLabel: String get() = when (this) {
         O2_VOLTAGE_B1S1 -> "O2 B1S1"
         O2_VOLTAGE_B2S1 -> "O2 B2S1"
+        COMMANDED_EGR -> "EGR Cmd"
+        EGR_ERROR -> "EGR Err"
         else -> displayName
     }
 }

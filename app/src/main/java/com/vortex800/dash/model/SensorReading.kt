@@ -14,6 +14,6 @@ data class SensorReading(
     val errorMessage: String? = null,
 )
 
-enum class ReadingSource { NONE, VEHICLE, SIMULATOR }
+enum class ReadingSource { NONE, VEHICLE, SIMULATOR, REPLAY }
 
 enum class SensorStatus { WAITING, VALID, NO_DATA, UNSUPPORTED, ERROR }

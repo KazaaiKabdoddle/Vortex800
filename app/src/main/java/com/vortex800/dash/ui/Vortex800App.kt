@@ -7,12 +7,14 @@ import android.content.res.Configuration
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -57,6 +60,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,6 +75,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.BluetoothConnected
+import androidx.compose.material.icons.rounded.Warning
 import com.vortex800.dash.alerts.ThresholdAlertManager
 import com.vortex800.dash.data.DashboardProfileStore
 import com.vortex800.dash.model.DashboardProfile
@@ -91,6 +99,7 @@ import com.vortex800.dash.obd.GmMisfireReport
 import com.vortex800.dash.transport.BluetoothDeviceInfo
 import com.vortex800.dash.transport.ConnectionState
 import com.vortex800.dash.transport.WifiGatewayInfo
+import com.vortex800.dash.transport.UsbSerialDeviceInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -102,10 +111,11 @@ import java.util.Locale
 import java.util.UUID
 
 private enum class MainDestination(val label: String, val compact: String, val navLabel: String) {
-    DASHBOARD("Dashboard", "DASH", "DASHBOARD"),
-    CONNECTION("Connection", "LINK", "CONNECTION"),
-    DIAGNOSTICS("DTC Diagnostics", "DTC", "DTC"),
-    GRAPHS("Graphs", "GRAPHS", "GRAPHS"),
+    DASHBOARD("Dashboard", "DASH", "Dash"),
+    CONNECTION("Connection", "LINK", "Link"),
+    DIAGNOSTICS("DTC Diagnostics", "DTC", "DTCs"),
+    GRAPHS("Graphs", "GRAPHS", "Graphs"),
+    TERMINAL("Terminal", "TERM", "Term"),
 }
 
 private data class WifiAdapterPreset(val id: String, val label: String, val host: String)
@@ -127,7 +137,7 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
     val scope = rememberCoroutineScope()
     var profileCollection by remember { mutableStateOf(DashboardProfileCollection.defaults()) }
     var profilesLoaded by remember { mutableStateOf(false) }
-    var destination by remember { mutableStateOf(MainDestination.DASHBOARD) }
+    var destination by rememberSaveable { mutableStateOf(MainDestination.DASHBOARD) }
     var editMode by remember { mutableStateOf(false) }
     var showProfiles by remember { mutableStateOf(false) }
     var showWidgetEditor by remember { mutableStateOf(false) }
@@ -314,6 +324,33 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
         }
     }
 
+    val csvReplayLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val result = runCatching {
+                    val csv = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                            ?: error("Could not read the selected CSV file.")
+                    }
+                    val fileName = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
+                    } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Vortex800_trip.csv"
+                    if (isRecording) {
+                        tripCsvLogger.cancel()
+                        isRecording = false
+                    }
+                    repository.loadCsvReplay(csv, fileName)
+                }
+                statusMessage = result.fold(
+                    { "Loaded saved trip for replay." },
+                    { "CSV replay load failed: ${it.message ?: it.javaClass.simpleName}" },
+                )
+            }
+        }
+    }
+    val replayState by repository.replayState.collectAsStateWithLifecycle()
+    fun launchCsvReplayPicker() = csvReplayLauncher.launch(arrayOf("text/*", "text/csv", "text/comma-separated-values"))
+
     VortexTheme(activeProfile) {
         Scaffold(
             modifier = Modifier
@@ -327,57 +364,74 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 if (isLandscape) {
-                    Row(
+                    Column(
                         Modifier.fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                             .background(MaterialTheme.colorScheme.background)
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            .padding(horizontal = 4.dp, vertical = 3.dp),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
                     ) {
-                        Column(Modifier.widthIn(max = 150.dp)) {
-                            Text("VORTEX800", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, maxLines = 1)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Column(Modifier.widthIn(max = 112.dp)) {
+                                Text("VORTEX800", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black, maxLines = 1)
+                            }
+                            Text("5.3L · VPW", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            Text(if (isSimulator) "SIM ON" else "SIM", color = if (isSimulator) Color(0xFFFFB300) else MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Switch(
+                                checked = isSimulator,
+                                enabled = !replayState.isReplayActive,
+                                onCheckedChange = { enabled ->
+                                    scope.launch {
+                                        if (enabled) repository.startSimulator() else if (isSimulator) repository.disconnect()
+                                    }
+                                },
+                            )
+                            if (destination == MainDestination.DASHBOARD) {
+                                Text(if (editMode) "EDIT" else "DRIVE", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                Switch(checked = editMode, onCheckedChange = { editMode = it })
+                                if (editMode) {
+                                    TextButton(onClick = { updateActiveProfile { it.copy(snapToGrid = !it.snapToGrid) } }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) {
+                                        Text(if (activeProfile.snapToGrid) "Snap ON" else "Snap OFF", maxLines = 1)
+                                    }
+                                }
+                            } else {
+                                Text(destination.label.uppercase(Locale.US), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Spacer(Modifier.weight(1f))
+                                Text(connectionLabel(connectionState), color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
                         }
-                        Text("5.3L · VPW", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                        Text(if (isSimulator) "SIMULATOR ACTIVE · SYNTHETIC" else "SIM", color = if (isSimulator) Color(0xFFFFB300) else MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Switch(
-                            checked = isSimulator,
-                            onCheckedChange = { enabled ->
-                                scope.launch {
-                                    if (enabled) repository.startSimulator() else if (isSimulator) repository.disconnect()
-                                }
-                            },
-                        )
                         if (destination == MainDestination.DASHBOARD) {
-                            Text(if (editMode) "EDIT" else "DRIVE", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                            Switch(checked = editMode, onCheckedChange = { editMode = it })
-                            if (editMode) {
-                                TextButton(onClick = { updateActiveProfile { it.copy(snapToGrid = !it.snapToGrid) } }) {
-                                    Text(if (activeProfile.snapToGrid) "Snap ON" else "Snap OFF", maxLines = 1)
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                TextButton(enabled = !replayState.isReplayActive, onClick = { if (isRecording) stopTripRecording() else startTripRecording() }, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 2.dp)) {
+                                    Text(if (replayState.isReplayActive) "REPLAY" else if (isRecording) "■ STOP" else "● REC", color = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black, maxLines = 1)
                                 }
+                                if (pendingTripDocument != null) {
+                                    TextButton(onClick = { showTripLogDialog = true }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) { Text("EXPORT", maxLines = 1) }
+                                }
+                                IconButton(onClick = {
+                                    voiceAlertsMuted = !voiceAlertsMuted
+                                    thresholdAlertManager.setMuted(voiceAlertsMuted)
+                                }, modifier = Modifier.size(36.dp)) {
+                                    Text(if (voiceAlertsMuted) "🔇" else "🔊")
+                                }
+                                OutlinedButton(onClick = ::launchCsvReplayPicker, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 3.dp)) { Text("Load CSV", maxLines = 1) }
+                                OutlinedButton(onClick = { showProfiles = true }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 3.dp)) { Text("Profiles", maxLines = 1) }
                             }
-                            TextButton(onClick = { if (isRecording) stopTripRecording() else startTripRecording() }) {
-                                Text(if (isRecording) "■ STOP" else "● REC", color = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black, maxLines = 1)
-                            }
-                            if (pendingTripDocument != null) {
-                                TextButton(onClick = { showTripLogDialog = true }) { Text("EXPORT CSV", maxLines = 1) }
-                            }
-                            IconButton(onClick = {
-                                voiceAlertsMuted = !voiceAlertsMuted
-                                thresholdAlertManager.setMuted(voiceAlertsMuted)
-                            }) {
-                                Text(if (voiceAlertsMuted) "🔇" else "🔊")
-                            }
-                            OutlinedButton(onClick = { showProfiles = true }) { Text("Profiles", maxLines = 1) }
-                        } else {
-                            Text(destination.label.uppercase(Locale.US), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
-                            Text(connectionLabel(connectionState), color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 } else {
                     Column(
                         Modifier.fillMaxWidth()
+                            .then(if (isLandscape) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)) else Modifier)
                             .background(MaterialTheme.colorScheme.background),
                     ) {
                         Row(
@@ -393,6 +447,7 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
                                 Text("SIMULATOR", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
                                 Switch(
                                     checked = isSimulator,
+                                    enabled = !replayState.isReplayActive,
                                     onCheckedChange = { enabled ->
                                         scope.launch {
                                             if (enabled) repository.startSimulator() else if (isSimulator) repository.disconnect()
@@ -402,36 +457,43 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
                             }
                         }
                         if (destination == MainDestination.DASHBOARD) {
-                            Row(
-                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                                    .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            Column(
+                                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Text(if (editMode) "EDIT" else "DRIVE", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
-                                Switch(checked = editMode, onCheckedChange = { editMode = it })
-                                if (editMode) {
-                                    TextButton(onClick = { updateActiveProfile { it.copy(snapToGrid = !it.snapToGrid) } }) {
-                                        Text(if (activeProfile.snapToGrid) "Snap ON" else "Snap OFF")
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(if (editMode) "EDIT" else "DRIVE", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                    Switch(checked = editMode, onCheckedChange = { editMode = it })
+                                    if (editMode) {
+                                        TextButton(onClick = { updateActiveProfile { it.copy(snapToGrid = !it.snapToGrid) } }) {
+                                            Text(if (activeProfile.snapToGrid) "Snap ON" else "Snap OFF", maxLines = 1)
+                                        }
+                                    }
+                                    TextButton(enabled = !replayState.isReplayActive, onClick = { if (isRecording) stopTripRecording() else startTripRecording() }) {
+                                        Text(if (replayState.isReplayActive) "REPLAY" else if (isRecording) "● REC" else "● REC", color = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black, maxLines = 1)
+                                    }
+                                    if (pendingTripDocument != null) {
+                                        TextButton(onClick = { showTripLogDialog = true }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) { Text("EXPORT", maxLines = 1) }
+                                    }
+                                    IconButton(onClick = {
+                                        voiceAlertsMuted = !voiceAlertsMuted
+                                        thresholdAlertManager.setMuted(voiceAlertsMuted)
+                                    }) {
+                                        Text(if (voiceAlertsMuted) "🔇" else "🔊")
                                     }
                                 }
-                                TextButton(onClick = { if (isRecording) stopTripRecording() else startTripRecording() }) {
-                                    Text(
-                                        if (isRecording) "■ STOP" else "● REC",
-                                        color = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Black,
-                                    )
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    OutlinedButton(onClick = ::launchCsvReplayPicker, modifier = Modifier.weight(1f)) { Text("Load CSV", maxLines = 1) }
+                                    OutlinedButton(onClick = { showProfiles = true }, modifier = Modifier.weight(1f)) { Text("Profiles", maxLines = 1) }
                                 }
-                                if (pendingTripDocument != null) {
-                                    TextButton(onClick = { showTripLogDialog = true }) { Text("EXPORT CSV") }
-                                }
-                                IconButton(onClick = {
-                                    voiceAlertsMuted = !voiceAlertsMuted
-                                    thresholdAlertManager.setMuted(voiceAlertsMuted)
-                                }) {
-                                    Text(if (voiceAlertsMuted) "🔇" else "🔊")
-                                }
-                                OutlinedButton(onClick = { showProfiles = true }) { Text("Profiles") }
                             }
                         } else {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -457,6 +519,7 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
                 NavigationBar(
                     modifier = Modifier.fillMaxWidth().then(
                         if (isLandscape) Modifier
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
                             .height(72.dp)
                         else Modifier,
@@ -466,16 +529,19 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
                 ) {
                     MainDestination.values().forEach { page ->
                         NavigationBarItem(
+                            modifier = Modifier.weight(1f),
                             selected = destination == page,
                             onClick = {
                                 if (destination != page && isRecording) stopTripRecording()
                                 destination = page
                             },
                             icon = {
-                                if (page == MainDestination.GRAPHS) {
-                                    Icon(Icons.AutoMirrored.Rounded.ShowChart, contentDescription = "Graphs")
-                                } else {
-                                    Text(page.compact, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black)
+                                when (page) {
+                                    MainDestination.DASHBOARD -> Icon(Icons.Rounded.Speed, contentDescription = "Dashboard")
+                                    MainDestination.CONNECTION -> Icon(Icons.Rounded.BluetoothConnected, contentDescription = "Connection")
+                                    MainDestination.DIAGNOSTICS -> Icon(Icons.Rounded.Warning, contentDescription = "DTCs")
+                                    MainDestination.GRAPHS -> Icon(Icons.AutoMirrored.Rounded.ShowChart, contentDescription = "Graphs")
+                                    MainDestination.TERMINAL -> Icon(Icons.Rounded.Code, contentDescription = "Terminal")
                                 }
                             },
                             label = { Text(page.navLabel, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) },
@@ -491,7 +557,11 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
                 }
             },
         ) { contentPadding ->
-            Column(Modifier.fillMaxSize().padding(contentPadding)) {
+            Column(
+                Modifier.fillMaxSize()
+                    .then(if (isLandscape) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)) else Modifier)
+                    .padding(contentPadding)
+            ) {
                 if (statusMessage != null && destination != MainDestination.CONNECTION) {
                     Card(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -502,6 +572,16 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
                             TextButton(onClick = { statusMessage = null }) { Text("Dismiss") }
                         }
                     }
+                }
+                if (replayState.isReplayActive && destination in setOf(MainDestination.DASHBOARD, MainDestination.GRAPHS)) {
+                    CsvReplayBar(
+                        state = replayState,
+                        onPlayPause = repository::setReplayPlaying,
+                        onStep = repository::stepReplay,
+                        onSpeed = repository::setReplaySpeed,
+                        onSeek = repository::seekReplayFrame,
+                        onExit = { scope.launch { repository.unloadCsvReplay(); statusMessage = "CSV replay unloaded." } },
+                    )
                 }
                 when (destination) {
                     MainDestination.DASHBOARD -> DashboardScreen(
@@ -522,6 +602,7 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
                         onMessage = { statusMessage = it },
                     )
                     MainDestination.DIAGNOSTICS -> DiagnosticsScreen(
+                        isLandscape = isLandscape,
                         repository = repository,
                         connectionState = connectionState,
                         isSimulator = isSimulator,
@@ -533,7 +614,9 @@ fun Vortex800App(repository: ObdRepository, thresholdAlertManager: ThresholdAler
                         repository = repository,
                         selectedPids = graphSelectedPids,
                         onSelectedPidsChange = { graphSelectedPids = it },
+                        onLoadCsv = ::launchCsvReplayPicker,
                     )
+                    MainDestination.TERMINAL -> TerminalScreen(repository = repository)
                 }
             }
         }
@@ -739,6 +822,31 @@ private fun ConnectionScreen(
     var isWifiRefreshing by remember { mutableStateOf(false) }
     var isWifiConnecting by remember { mutableStateOf(false) }
     var wifiPortStatus by remember { mutableStateOf<String?>(null) }
+    var usbDevices by remember { mutableStateOf<List<UsbSerialDeviceInfo>>(emptyList()) }
+    var selectedUsbDeviceId by remember { mutableStateOf<Int?>(null) }
+    var usbDeviceMenuExpanded by remember { mutableStateOf(false) }
+    var usbBaudRate by remember { mutableStateOf(115200) }
+    var usbBaudMenuExpanded by remember { mutableStateOf(false) }
+    var isUsbRefreshing by remember { mutableStateOf(false) }
+    var isUsbConnecting by remember { mutableStateOf(false) }
+    var usbStatus by remember { mutableStateOf<String?>(null) }
+
+    suspend fun refreshUsbDevices(showMessage: Boolean) {
+        isUsbRefreshing = true
+        try {
+            usbDevices = repository.getUsbSerialDevices()
+            if (selectedUsbDeviceId == null || usbDevices.none { it.deviceId == selectedUsbDeviceId }) selectedUsbDeviceId = usbDevices.firstOrNull()?.deviceId
+            usbStatus = if (usbDevices.isEmpty()) "No supported USB serial adapter detected. Connect the phone using a USB-C OTG cable, then refresh." else "Found ${usbDevices.size} supported USB serial adapter(s)."
+            if (showMessage) onMessage(usbStatus)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            usbStatus = "USB scan failed: ${error.message ?: error.javaClass.simpleName}"
+            if (showMessage) onMessage(usbStatus)
+        } finally {
+            isUsbRefreshing = false
+        }
+    }
 
     suspend fun refreshWifiGateway(showMessage: Boolean) {
         isWifiRefreshing = true
@@ -857,6 +965,92 @@ private fun ConnectionScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("USB OTG SERIAL ADAPTER", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Text("Direct USB-C OTG serial · FTDI / CH340 / CP210x / PL2303 · 8-N-1 · DTR/RTS enabled", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                    OutlinedButton(
+                        onClick = { scope.launch { refreshUsbDevices(showMessage = true) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !isUsbRefreshing && !isUsbConnecting,
+                    ) { Text(if (isUsbRefreshing) "Scanning USB…" else "↻ Refresh USB") }
+                    Box(Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { usbDeviceMenuExpanded = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = usbDevices.isNotEmpty() && !isUsbConnecting,
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                val selectedUsb = usbDevices.firstOrNull { it.deviceId == selectedUsbDeviceId }
+                                Text(selectedUsb?.deviceName ?: "No USB serial device selected", style = MaterialTheme.typography.bodyMedium)
+                                Text(selectedUsb?.let { "VID ${it.vendorId.toString(16).uppercase().padStart(4, '0')} · PID ${it.productId.toString(16).uppercase().padStart(4, '0')} · ${it.driverType}" } ?: "Tap Refresh USB after attaching the adapter", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                            }
+                            Text("▾")
+                        }
+                        androidx.compose.material3.DropdownMenu(
+                            expanded = usbDeviceMenuExpanded,
+                            onDismissRequest = { usbDeviceMenuExpanded = false },
+                        ) {
+                            usbDevices.forEach { device ->
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(device.deviceName)
+                                            Text("VID ${device.vendorId.toString(16).uppercase().padStart(4, '0')} · PID ${device.productId.toString(16).uppercase().padStart(4, '0')} · ${device.driverType}", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    },
+                                    onClick = { selectedUsbDeviceId = device.deviceId; usbDeviceMenuExpanded = false }
+                                )
+                            }
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { usbBaudMenuExpanded = true }, modifier = Modifier.fillMaxWidth(), enabled = !isUsbConnecting) {
+                            Text("Baud rate: $usbBaudRate${if (usbBaudRate == 115200) " · Default" else ""}")
+                            Spacer(Modifier.weight(1f))
+                            Text("▾")
+                        }
+                        androidx.compose.material3.DropdownMenu(expanded = usbBaudMenuExpanded, onDismissRequest = { usbBaudMenuExpanded = false }) {
+                            listOf(115200, 38400, 500000, 9600).forEach { baud ->
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(if (baud == 115200) "115200 · Default — vLinker / Genuine ELM327" else baud.toString()) },
+                                    onClick = { usbBaudRate = baud; usbBaudMenuExpanded = false },
+                                )
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            val deviceId = selectedUsbDeviceId
+                            if (deviceId == null) {
+                                onMessage("No USB serial adapter selected. Tap Refresh USB first.")
+                            } else {
+                                scope.launch {
+                                    isUsbConnecting = true
+                                    usbStatus = "Requesting USB permission and opening serial port…"
+                                    try {
+                                        val connected = repository.connectUsb(deviceId, usbBaudRate)
+                                        usbStatus = if (connected) "USB serial connected · $usbBaudRate baud · VPW handshake completed." else "USB opened, but SAE J1850 VPW initialization failed."
+                                        onMessage(usbStatus)
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (error: Exception) {
+                                        usbStatus = "USB connection failed: ${error.message ?: error.javaClass.simpleName}"
+                                        onMessage(usbStatus)
+                                    } finally {
+                                        isUsbConnecting = false
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = selectedUsbDeviceId != null && !isUsbConnecting && !isUsbRefreshing,
+                    ) { Text(if (isUsbConnecting) "Connecting USB…" else "Connect USB") }
+                    usbStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (it.contains("failed", true) || it.contains("No supported", true)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary) }
                 }
             }
         }
@@ -1022,6 +1216,7 @@ private fun ConnectionScreen(
 
 @Composable
 private fun DiagnosticsScreen(
+    isLandscape: Boolean,
     repository: ObdRepository,
     connectionState: ConnectionState,
     isSimulator: Boolean,
@@ -1102,7 +1297,9 @@ private fun DiagnosticsScreen(
     }
 
     Column(
-        Modifier.fillMaxSize().padding(16.dp),
+        Modifier.fillMaxSize()
+            .then(if (isLandscape) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+            .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = if (isLandscape) 32.dp else 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {

@@ -1,4 +1,4 @@
-# Vortex800 v1.0.0 — Release Notes (Feature Set Through Phase 8)
+# Vortex800 v1.0.0 — Release Notes (Feature Set Through Phase 11)
 
 Vortex800 is an Android OBD-II dashboard and diagnostic utility for **1996–2007 GM vehicles equipped with SAE J1850 VPW / GM Class 2**. The primary target is the 2000 Chevrolet Silverado 1500 GMT800, 5.3L LM7 V8 with GM P01 PCM. This is a VPW-specific application, not a universal OBD-II scanner.
 
@@ -12,7 +12,7 @@ Vortex800 is an Android OBD-II dashboard and diagnostic utility for **1996–200
 
 **Compatibility boundary:** Only model years **1996–2007** with SAE J1850 VPW are in scope. A vehicle's model year/name does not prove the protocol; confirm VPW on the actual vehicle. The 2007 new-body-style GMT900 platform uses CAN and is not supported by the app's `ATSP2` VPW handshake. 2008+ CAN / ISO 15765-4 vehicles are not supported. SAE J1850 PWM, ISO 9141, KWP2000, and other non-VPW protocols are also outside scope.
 
-## Highlights — Phases 1–8
+## Highlights — Phases 1–11
 
 ### Core app, adapter connectivity, and live data
 
@@ -65,6 +65,16 @@ Vortex800 is an Android OBD-II dashboard and diagnostic utility for **1996–200
 - Android TextToSpeech voltage warnings distinguish **low** from **high**, with tone fallback, mute control, and per-PID cooldown.
 - Digital Number gauge `ALERT` badge sits in the header to avoid overlapping the bottom-right `MAX` readout.
 
+
+### Saved Trip CSV Replay (Phase 11)
+
+- Load a saved `.csv` trip log from either Dashboard or Graphs. The parser accepts the full diagnostic export and older PID-only logs, including standard Mode 01 values, O2 voltages, EGR values, knock retard, and GM misfire counters where columns exist.
+- The REPLAY bar offers Play/Pause, previous/next frame, 1x/2x/5x/10x playback speed, frame timeline scrubbing, elapsed/total duration, filename, and Exit Replay.
+- Playback uses the recorded `Elapsed_Sec` intervals. The current frame updates the same repository sensor streams used by dashboard gauges; Graphs contains the replay history through the selected frame and offers a **Full Log** window.
+- Valid finite numeric cells are marked as replay readings. Blank cells, `No data`, and invalid numeric values remain unavailable rather than being shown as zero.
+- The most recently loaded CSV is stored privately by the app and restored after reopening it. Exit Replay removes that persisted session. Replay stops the active transport/simulator and blocks new live connections while active.
+- The replay implementation does not change the live CSV recording format, Bluetooth SPP, Wi-Fi TCP, USB OTG serial, VPW initialization order, 50 ms command cooldown, Mode 01/22 decoders, or Terminal sniffer.
+
 ## Hardware requirements
 
 - Android 8.0 / API 26 or newer.
@@ -87,7 +97,7 @@ Vortex800 is an Android OBD-II dashboard and diagnostic utility for **1996–200
 - [ ] Generate and commit the official Gradle Wrapper launch scripts/JAR; the source archive includes `gradle-wrapper.properties` but omits `gradlew`, `gradlew.bat`, and `gradle-wrapper.jar`.
 - [ ] Confirm the wrapper uses Gradle **9.9.4** and build with JDK 17 / Android SDK Platform 37.
 - [ ] Run the full Gradle unit-test task and static verification scripts.
-- [ ] Build and install the debug APK; test all four navigation tabs in portrait and landscape.
+- [ ] Build and install the debug APK; test all five navigation tabs in portrait and landscape.
 - [ ] Verify Bluetooth SPP and Wi-Fi TCP connection, then verify the SAE J1850 VPW handshake on a supported adapter.
 - [ ] Validate Mode 01 readings and selected Mode 22 responses against captured raw PCM data and a trusted scan tool.
 - [ ] Verify DTC Modes `03` / `07` / `0A`, Save Detections export, manual GM misfire scan, graph behavior, voltage alerts, and CSV export on-device.
@@ -111,3 +121,13 @@ On Windows PowerShell:
 .\gradlew.bat assembleDebug
 .\gradlew.bat test
 ```
+
+
+## Phase 9 — Built-In J1850 VPW Terminal & Raw Sniffer
+
+- Added a fifth **Terminal** bottom-navigation tab with raw AT/OBD command console and GM P01 quick-probe presets.
+- Added a thread-safe, last-500-frame TX/RX capture with `HH:mm:ss.SSS` timestamps, BT/WIFI/SIM source tags, and header context. Background PID traffic is opt-in.
+- Manual commands use the repository's serialized command mutex and existing 50 ms inter-command cooldown.
+- Added `ATMA` bus monitor start/stop flow (`ATH1` headers, polling pause, stop character, `ATH0` restore) and timestamped text capture export.
+- Simulator mode refuses to transmit hardware commands and labels simulator-only console responses.
+- Build, phone UI, adapter/PCM, and real bus-monitor validation remain required before release sign-off.

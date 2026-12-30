@@ -65,6 +65,8 @@ private val GRAPH_SENSOR_OPTIONS = listOf(
     GraphSensorOption(PidType.VOLTAGE, "Voltage"),
     GraphSensorOption(PidType.O2_VOLTAGE_B1S1, "O2 B1S1"),
     GraphSensorOption(PidType.O2_VOLTAGE_B2S1, "O2 B2S1"),
+    GraphSensorOption(PidType.COMMANDED_EGR, "EGR Cmd"),
+    GraphSensorOption(PidType.EGR_ERROR, "EGR Err"),
     GraphSensorOption(PidType.SHORT_TERM_FUEL_TRIM, "STFT B1"),
     GraphSensorOption(PidType.LONG_TERM_FUEL_TRIM, "LTFT B1"),
     GraphSensorOption(PidType.SHORT_TERM_FUEL_TRIM_BANK_2, "STFT B2"),
@@ -85,6 +87,7 @@ internal fun GraphsScreen(
     repository: ObdRepository,
     selectedPids: List<PidType>,
     onSelectedPidsChange: (List<PidType>) -> Unit,
+    onLoadCsv: () -> Unit,
 ) {
     val factory = remember(repository) { TelemetryGraphViewModelFactory(repository) }
     val graphViewModel: TelemetryGraphViewModel = viewModel(
@@ -95,6 +98,7 @@ internal fun GraphsScreen(
     val paused by graphViewModel.paused.collectAsStateWithLifecycle()
     val timeWindow by graphViewModel.timeWindow.collectAsStateWithLifecycle()
     val displayMode by graphViewModel.displayMode.collectAsStateWithLifecycle()
+    val replayState by repository.replayState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val unitStore = remember(context) { DisplayUnitPreferenceStore(context.applicationContext) }
 
@@ -125,8 +129,12 @@ internal fun GraphsScreen(
     val oldestPointMillis = points.minOfOrNull { it.timestampEpochMillis } ?: chartClockMillis
     val newestPointMillis = points.maxOfOrNull { it.timestampEpochMillis } ?: chartClockMillis
     val scrubEndMillis = oldestPointMillis + ((newestPointMillis - oldestPointMillis) * scrubFraction).toLong()
-    val windowEndMillis = if (paused) scrubEndMillis else chartClockMillis
-    val windowStartMillis = windowEndMillis - timeWindow.durationMillis
+    val windowEndMillis = when {
+        replayState.isReplayActive -> newestPointMillis
+        paused -> scrubEndMillis
+        else -> chartClockMillis
+    }
+    val windowStartMillis = if (timeWindow == GraphTimeWindow.FULL_LOG) oldestPointMillis else windowEndMillis - timeWindow.durationMillis
     val visiblePoints = remember(points, windowStartMillis, windowEndMillis) {
         points.filter { it.timestampEpochMillis in windowStartMillis..windowEndMillis }
     }
@@ -137,10 +145,11 @@ internal fun GraphsScreen(
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("LIVE TELEMETRY GRAPHS", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black)
-                Text("Repository sensor streams · live adapter or explicitly labelled Simulator Mode", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                Text(if (replayState.isReplayActive) "SAVED SESSION GRAPHS" else "LIVE TELEMETRY GRAPHS", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black)
+                Text(if (replayState.isReplayActive) "CSV replay · history through the current replay frame" else "Repository sensor streams · live adapter or explicitly labelled Simulator Mode", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
             }
-            Text(if (paused) "PAUSED" else "LIVE", color = if (paused) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Black)
+            androidx.compose.material3.OutlinedButton(onClick = onLoadCsv) { Text("Load CSV") }
+            Text(if (replayState.isReplayActive) "REPLAY" else if (paused) "PAUSED" else "LIVE", color = if (replayState.isReplayActive) MaterialTheme.colorScheme.primary else if (paused) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Black)
         }
 
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -185,7 +194,7 @@ internal fun GraphsScreen(
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("TIME WINDOW", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     GraphTimeWindow.values().forEach { window ->
                         FilterChip(
                             selected = timeWindow == window,
@@ -197,9 +206,10 @@ internal fun GraphsScreen(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = { graphViewModel.setPaused(!paused) },
+                        enabled = !replayState.isReplayActive,
                         modifier = Modifier.weight(1f),
                     ) { Text(if (paused) "▶  Live" else "Ⅱ  Pause", maxLines = 1) }
-                    OutlinedButton(onClick = { graphViewModel.clearHistory(); scrubFraction = 1f }, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = { graphViewModel.clearHistory(); scrubFraction = 1f }, enabled = !replayState.isReplayActive, modifier = Modifier.weight(1f)) {
                         Text("Clear History", maxLines = 1)
                     }
                 }

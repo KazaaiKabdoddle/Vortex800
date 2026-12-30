@@ -39,7 +39,7 @@ For a 2007 vehicle, distinguish a **GMT800 Classic VPW** model from a **GMT900 n
 | Java compatibility | 17 |
 | Build toolchain | AGP 9.3.1, Kotlin 2.4.21, requested Gradle Wrapper 9.9.4 (KGP compatibility caveat below) |
 
-## Features through Phase 8
+## Features through Phase 11
 
 ### Phases 1–2 — App foundation, transport, and OBD repository
 
@@ -98,12 +98,40 @@ For a 2007 vehicle, distinguish a **GMT800 Classic VPW** model from a **GMT900 n
 - Uses the existing repository sensor `StateFlow`s and active-PID selection API; it does not create a second OBD transport or polling engine. Only valid finite readings with a real source are plotted; absent/unsupported values do not become zero.
 - Reuses active theme colors and the existing per-widget speed/temperature display-unit preferences.
 
+### Phase 9 — Built-In J1850 VPW Terminal / Raw Sniffer
+
+- Fifth bottom-navigation tab, **Terminal**, sized to share a single row with Dashboard, Connection, DTCs, and Graphs.
+- Raw AT / OBD command input routed through `ObdRepository`'s existing serialized command mutex and minimum 50 ms cooldown. The terminal requests a brief polling pause while commands execute.
+- GM P01 quick probes: `ATRV`, `0100`, `0120`, `ATSH 6C 10 F1`, `22 19 40 01`, `22 11 5C 01`, and `ATSH 68 6A F1`.
+- Thread-safe circular capture capped at 500 TX/RX frames, timestamped `HH:mm:ss.SSS`, with BT/WIFI/SIM source tags and header context. Background polling traffic is opt-in; manual-only capture is the default.
+- **Start Bus Monitor (ATMA)** enables `ATH1`, pauses routine polling, captures adapter-reported frames, and restores `ATH0` after a stop character is sent. Bus-monitor availability depends on adapter firmware and the adapter's monitor-mode implementation.
+- **Clear** and **Save Capture (.txt)** actions use Android's document picker and a timestamped `Vortex800_VPW_Capture_YYYYMMDD_HHMM.txt` filename. Simulator mode does not transmit raw commands to hardware.
+
+### Phase 10 — USB OTG Serial Adapter Transport
+
+- Adds `usb-serial-for-android` 3.8.0 and optional Android USB-host feature support, with a device filter for FTDI (`0403`), CH340 (`1A86`), CP210x (`10C4`), and PL2303 (`067B`) chip families.
+- The Connection / Link screen can refresh supported USB serial devices and shows device name, VID/PID, and chip-family label. Baud choices are `115200` (default), `38400`, `500000`, and `9600`.
+- Requests USB runtime permission through Android's USB permission prompt, opens the first serial port, configures 8-N-1, and asserts DTR/RTS. Port reads/writes are adapted to ordinary blocking streams used by the same existing `ObdDeviceConnection` pipeline.
+- USB terminal capture source is tagged `[USB]`. Bluetooth SPP and Wi-Fi TCP implementations remain separate and unchanged; the repository still performs the same `ATZ` → `ATE0` → `ATL0` → `ATSP2` handshake and retains the 50 ms serialized command cooldown.
+- USB hardware behavior depends on the adapter's USB-to-serial chipset, cable/OTG support, firmware, and actual VPW capability. Successful USB enumeration does not prove the adapter or PCM responds correctly.
+
+
+### Phase 11 — Saved Trip CSV Session Replay
+
+- Load a previously exported Vortex800 `.csv` trip log from the Dashboard header or Graphs toolbar using Android's document picker.
+- Replays both full diagnostic CSV exports and legacy PID-column CSVs. Supported fields include RPM, speed, coolant temperature, voltage, both banks of fuel trims, MAF, throttle, MAP, intake-air and oil temperatures, barometric pressure, misfire count, O2 B1S1/B2S1 voltage, commanded EGR, EGR error, and knock retard.
+- Numeric cells become `VALID` `REPLAY` readings. Blank, `No data`, non-numeric, and non-finite cells remain unavailable; the replay parser never invents a replacement measurement.
+- Shared REPLAY transport bar on Dashboard and Graphs provides Play/Pause, single-frame stepping, timeline scrubbing, 1x/2x/5x/10x speed, elapsed/total time, filename, and Exit Replay.
+- Replay frame timing follows `Elapsed_Sec` deltas adjusted by playback speed. Graphs rebuilds its sample history through the current frame and includes a **Full Log** window option.
+- The selected CSV is copied into app-private storage and restored on the next app launch. Exit Replay removes the saved replay session. Loading replay disconnects live OBD/simulator activity and prevents a new live connection or Simulator Mode from colliding with replay data.
+- Replay uses the existing repository sensor StateFlows; Bluetooth SPP, Wi-Fi TCP, USB OTG Serial, the VPW initialization handshake, command cooldown, Mode 01/22 decoding, Terminal capture, and live CSV output schema are not changed by the replay parser.
+
 ## Hardware requirements
 
 - Android 8.0 / API 26 or newer.
-- A Bluetooth SPP or Wi-Fi TCP adapter that **actually supports SAE J1850 VPW / GM Class 2**. A CAN-only adapter or a generic ELM adapter without VPW support is not suitable.
+- A Bluetooth SPP, Wi-Fi TCP, or USB OTG serial adapter that **actually supports SAE J1850 VPW / GM Class 2**. A CAN-only adapter or a generic ELM adapter without VPW support is not suitable.
 - Vehicle diagnostic connector power/ground and the SAE J1850 VPW data circuit on pin 2.
-- On Wi-Fi adapters, use a supported host/port combination. Auto-port detection is a reachability probe, not proof of protocol support.
+- On Wi-Fi adapters, use a supported host/port combination. Auto-port detection is a reachability probe, not proof of protocol support. On USB adapters, use a data-capable USB-C OTG cable and a supported USB-to-serial chipset.
 
 ### `CIG LTR` / `CIGAR` 15 A fuse tip
 

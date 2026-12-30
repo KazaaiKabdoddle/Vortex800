@@ -45,6 +45,31 @@ class Mode01PidDecoderTest {
     }
 
     @Test
+    fun decodesCommandedEgrAndEgrErrorWithStandardMode01Scales() {
+        assertEquals(0x2C, PidType.COMMANDED_EGR.mode01Pid)
+        assertEquals(0x2D, PidType.EGR_ERROR.mode01Pid)
+        assertEquals("EGR Cmd", PidType.COMMANDED_EGR.shortLabel)
+        assertEquals("EGR Err", PidType.EGR_ERROR.shortLabel)
+
+        assertEquals(0.0, Mode01ValueDecoder.decode(PidType.COMMANDED_EGR, "41 2C 00")!!, 0.001)
+        assertEquals(50.196078, Mode01ValueDecoder.decode(PidType.COMMANDED_EGR, "41 2C 80")!!, 0.001)
+        assertEquals(100.0, Mode01ValueDecoder.decode(PidType.COMMANDED_EGR, "41 2C FF")!!, 0.001)
+
+        assertEquals(-100.0, Mode01ValueDecoder.decode(PidType.EGR_ERROR, "41 2D 00")!!, 0.001)
+        assertEquals(0.0, Mode01ValueDecoder.decode(PidType.EGR_ERROR, "41 2D 80")!!, 0.001)
+        assertEquals(99.21875, Mode01ValueDecoder.decode(PidType.EGR_ERROR, "41 2D FF")!!, 0.001)
+
+        assertNull(Mode01ValueDecoder.decode(PidType.COMMANDED_EGR, "NO DATA"))
+        assertNull(Mode01ValueDecoder.decode(PidType.EGR_ERROR, "NO DATA"))
+        assertNull(Mode01ValueDecoder.decode(PidType.COMMANDED_EGR, "7F 01 12"))
+        assertNull(Mode01ValueDecoder.decode(PidType.EGR_ERROR, "7F 01 12"))
+        assertNull(Mode01ValueDecoder.decode(PidType.COMMANDED_EGR, "41 2C"))
+        assertNull(Mode01ValueDecoder.decode(PidType.EGR_ERROR, "41 2D"))
+        assertNull(Mode01ValueDecoder.decode(PidType.EGR_ERROR, "41 2C 80"))
+        assertNull(Mode01ValueDecoder.decode(PidType.EGR_ERROR, "41 2D GG"))
+    }
+
+    @Test
     fun decodesMafAndThrottlePositionWithStandardScales() {
         assertEquals(5.0, Mode01ValueDecoder.decode(PidType.MAF, "41 10 01 F4")!!, 0.001)
         assertEquals(0.0, Mode01ValueDecoder.decode(PidType.MAF, "41 10 00 00")!!, 0.001)

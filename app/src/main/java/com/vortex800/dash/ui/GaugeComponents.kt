@@ -494,6 +494,8 @@ private fun pidRange(pid: PidType, displayUnit: String? = null): Pair<Double, Do
     PidType.COOLANT_TEMP, PidType.INTAKE_AIR_TEMP, PidType.AMBIENT_AIR_TEMP, PidType.ENGINE_OIL_TEMP -> -40.0 to 150.0
     PidType.VOLTAGE -> 8.0 to 16.0
     PidType.O2_VOLTAGE_B1S1, PidType.O2_VOLTAGE_B2S1 -> 0.0 to 1.275
+    PidType.COMMANDED_EGR -> 0.0 to 100.0
+    PidType.EGR_ERROR -> -100.0 to 99.2
     PidType.SHORT_TERM_FUEL_TRIM, PidType.SHORT_TERM_FUEL_TRIM_BANK_2, PidType.LONG_TERM_FUEL_TRIM, PidType.LONG_TERM_FUEL_TRIM_BANK_2 -> -100.0 to 100.0
     PidType.MAF -> 0.0 to 300.0
     PidType.THROTTLE_POSITION, PidType.ENGINE_LOAD, PidType.FUEL_LEVEL -> 0.0 to 100.0

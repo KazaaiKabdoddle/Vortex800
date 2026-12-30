@@ -6,7 +6,19 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.pm.PackageManager
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbDeviceConnection
+import android.hardware.usb.UsbManager
+import androidx.core.content.ContextCompat
+import com.hoho.android.usbserial.driver.UsbSerialPort
+import com.hoho.android.usbserial.driver.UsbSerialProber
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -26,6 +38,7 @@ import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -37,6 +50,15 @@ import kotlin.random.Random
 /** Bluetooth metadata safe to present in a Compose device picker. */
 data class BluetoothDeviceInfo(val name: String, val address: String)
 
+/** USB serial metadata safe to present in the Connection screen. */
+data class UsbSerialDeviceInfo(
+    val deviceId: Int,
+    val deviceName: String,
+    val vendorId: Int,
+    val productId: Int,
+    val driverType: String,
+)
+
 /** Current IPv4 Wi-Fi route information. The gateway is a host candidate, not proof of an OBD adapter. */
 data class WifiGatewayInfo(
     val gatewayIp: String?,
@@ -47,6 +69,7 @@ data class WifiGatewayInfo(
 sealed interface ConnectionTarget {
     data class BluetoothSpp(val address: String) : ConnectionTarget
     data class WifiTcp(val host: String, val port: Int) : ConnectionTarget
+    data class UsbSerial(val deviceId: Int, val baudRate: Int) : ConnectionTarget
 }
 
 /** An open stream pair accepted by kotlin-obd-api's ObdDeviceConnection. */
@@ -69,6 +92,7 @@ class ObdTransportSession(
 class ObdConnectionManager(context: Context) {
     private val appContext = context.applicationContext
     private val bluetoothManager = appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+    private val usbManager = appContext.getSystemService(Context.USB_SERVICE) as? UsbManager
     private val bluetoothAdapter: BluetoothAdapter?
         get() = bluetoothManager?.adapter
     private var activeSession: ObdTransportSession? = null
@@ -117,6 +141,143 @@ class ObdConnectionManager(context: Context) {
             runCatching { socket.close() }
             throw error
         }
+    }
+
+    /** Lists attached USB devices supported by usb-serial-for-android; no permission is needed to enumerate. */
+    fun getUsbSerialDevices(): List<UsbSerialDeviceInfo> {
+        val manager = usbManager ?: throw IllegalStateException("Android USB host service is unavailable.")
+        return UsbSerialProber.getDefaultProber().findAllDrivers(manager)
+            .map { driver ->
+                val device = driver.device
+                UsbSerialDeviceInfo(
+                    deviceId = device.deviceId,
+                    deviceName = device.productName?.takeIf(String::isNotBlank)
+                        ?: device.deviceName.substringAfterLast('/').ifBlank { "USB serial adapter" },
+                    vendorId = device.vendorId,
+                    productId = device.productId,
+                    driverType = usbDriverLabel(device),
+                )
+            }
+            .sortedBy { it.deviceName.lowercase() }
+    }
+
+    /**
+     * Opens one USB serial port and exposes it as ordinary blocking streams so the existing
+     * ObdDeviceConnection and its unchanged VPW initialization sequence are reused verbatim.
+     */
+    suspend fun connectUsb(deviceId: Int, baudRate: Int): ObdTransportSession = withContext(Dispatchers.IO) {
+        require(baudRate in setOf(9_600, 38_400, 115_200, 500_000)) { "Unsupported USB serial baud rate." }
+        val manager = usbManager ?: throw IllegalStateException("Android USB host service is unavailable.")
+        val driver = UsbSerialProber.getDefaultProber().findAllDrivers(manager)
+            .firstOrNull { it.device.deviceId == deviceId }
+            ?: throw IllegalStateException("The selected USB serial adapter is no longer attached. Tap Refresh USB.")
+        val device = driver.device
+        if (!manager.hasPermission(device) && !requestUsbPermission(device)) {
+            throw SecurityException("USB permission was not granted for ${device.productName ?: device.deviceName}.")
+        }
+        val usbConnection: UsbDeviceConnection = manager.openDevice(device)
+            ?: throw IOException("Android could not open the USB device. Unplug/reconnect the OTG adapter and retry.")
+        val port = driver.ports.firstOrNull()
+        if (port == null) {
+            usbConnection.close()
+            throw IOException("The USB serial driver reported no serial ports.")
+        }
+        try {
+            port.open(usbConnection)
+            port.setParameters(baudRate, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+            port.setDTR(true)
+            port.setRTS(true)
+            val session = ObdTransportSession(
+                inputStream = UsbPortInputStream(port),
+                outputStream = UsbPortOutputStream(port),
+                displayName = "USB Serial · ${device.productName?.takeIf(String::isNotBlank) ?: device.deviceName} · ${baudRate} baud",
+                closeAction = {
+                    runCatching { port.close() }
+                    runCatching { usbConnection.close() }
+                },
+            )
+            replaceActiveSession(session)
+            session
+        } catch (error: Exception) {
+            runCatching { port.close() }
+            runCatching { usbConnection.close() }
+            throw error
+        }
+    }
+
+    private suspend fun requestUsbPermission(device: UsbDevice): Boolean = suspendCancellableCoroutine { continuation ->
+        val manager = usbManager
+        if (manager == null) {
+            continuation.resume(false)
+            return@suspendCancellableCoroutine
+        }
+        if (manager.hasPermission(device)) {
+            continuation.resume(true)
+            return@suspendCancellableCoroutine
+        }
+        val action = "${appContext.packageName}.ACTION_USB_PERMISSION"
+        val permissionIntent = PendingIntent.getBroadcast(
+            appContext,
+            device.deviceId,
+            Intent(action).setPackage(appContext.packageName).putExtra(UsbManager.EXTRA_DEVICE, device),
+            PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0),
+        )
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action != action) return
+                val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                runCatching { appContext.unregisterReceiver(this) }
+                if (continuation.isActive) continuation.resume(granted)
+            }
+        }
+        ContextCompat.registerReceiver(appContext, receiver, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
+        continuation.invokeOnCancellation { runCatching { appContext.unregisterReceiver(receiver) } }
+        try {
+            manager.requestPermission(device, permissionIntent)
+        } catch (error: Exception) {
+            runCatching { appContext.unregisterReceiver(receiver) }
+            if (continuation.isActive) continuation.resume(false)
+        }
+    }
+
+    private fun usbDriverLabel(device: UsbDevice): String = when (device.vendorId) {
+        0x0403 -> "FTDI / vLinker USB"
+        0x1A86 -> "CH340 / WCH USB"
+        0x10C4 -> "CP210x / Silicon Labs USB"
+        0x067B -> "PL2303 / Prolific USB"
+        else -> "USB serial · VID ${device.vendorId.toString(16).uppercase().padStart(4, '0')}"
+    }
+
+    private class UsbPortInputStream(private val port: UsbSerialPort) : InputStream() {
+        private val oneByte = ByteArray(1)
+        override fun read(): Int {
+            val count = read(oneByte, 0, 1)
+            return if (count < 0) -1 else oneByte[0].toInt() and 0xFF
+        }
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (length == 0) return 0
+            val target = if (offset == 0 && length == buffer.size) buffer else ByteArray(length)
+            while (true) {
+                val count = port.read(target, USB_READ_TIMEOUT_MS)
+                if (count > 0) {
+                    if (target !== buffer) System.arraycopy(target, 0, buffer, offset, count)
+                    return count
+                }
+                if (Thread.currentThread().isInterrupted) throw IOException("USB serial read interrupted.")
+            }
+        }
+        override fun close() { /* Session owns and closes the port/USB connection together. */ }
+    }
+
+    private class UsbPortOutputStream(private val port: UsbSerialPort) : OutputStream() {
+        override fun write(value: Int) { port.write(byteArrayOf(value.toByte()), USB_WRITE_TIMEOUT_MS) }
+        override fun write(buffer: ByteArray, offset: Int, length: Int) {
+            if (length == 0) return
+            val bytes = if (offset == 0 && length == buffer.size) buffer else buffer.copyOfRange(offset, offset + length)
+            port.write(bytes, USB_WRITE_TIMEOUT_MS)
+        }
+        override fun flush() = Unit
+        override fun close() { /* Session owns and closes the port/USB connection together. */ }
     }
 
     /**
@@ -270,6 +431,8 @@ class ObdConnectionManager(context: Context) {
         const val BLUETOOTH_SPP_UUID = "00001101-0000-1000-8000-00805F9B34FB"
         private val SPP_UUID: UUID = UUID.fromString(BLUETOOTH_SPP_UUID)
         private const val CONNECT_TIMEOUT_MS = 8_000
+        private const val USB_READ_TIMEOUT_MS = 1_000
+        private const val USB_WRITE_TIMEOUT_MS = 1_000
     }
 }
 
@@ -332,6 +495,13 @@ private class SimulatorEngine {
             PidType.INTAKE_AIR_TEMP -> wave(31.0, 1.8, 42.0).coerceIn(24.0, 38.0)
             PidType.MAF -> wave(5.3, 0.55, 2.4).coerceIn(3.8, 7.5)
             PidType.THROTTLE_POSITION -> simulatedThrottlePosition(t, phase)
+            // EGR is closed at idle and commanded during simulated cruise.
+            PidType.COMMANDED_EGR -> if (simulatedSpeedKmh(t) < 10.0) {
+                0.0
+            } else {
+                wave(30.0, 12.0, 8.0, 2.0).coerceIn(15.0, 45.0)
+            }
+            PidType.EGR_ERROR -> wave(0.0, 1.6, 2.8, 0.7).coerceIn(-2.5, 2.5)
             // Simulator-only illustration: a cold open-loop bias first, then closed-loop rich/lean switching.
             PidType.O2_VOLTAGE_B1S1 -> simulatedO2Voltage(t, phase, 0.0)
             PidType.O2_VOLTAGE_B2S1 -> simulatedO2Voltage(t, phase, 1.1)

@@ -58,7 +58,7 @@ positions = [handshake.find(command) for command in commands]
 check("strict four-command J1850 VPW handshake order", all(pos >= 0 for pos in positions) and positions == sorted(positions))
 check("no CAN/autodetect fallback in repository", "ObdProtocols.AUTO" not in repository and "ISO_15765" not in repository and "CAN" not in handshake)
 check("50 ms inter-command cooldown is configured", "MIN_INTER_COMMAND_DELAY_MS = 50L" in repository and "MIN_INTER_COMMAND_DELAY_MS -" in repository)
-check("commands run on Dispatchers.IO", "withContext(Dispatchers.IO)" in repository and "ObdDeviceConnection(session.inputStream, session.outputStream, Dispatchers.IO)" in repository)
+check("commands run on Dispatchers.IO", "withContext(Dispatchers.IO)" in repository and "ObdDeviceConnection(tappedInput, tappedOutput, Dispatchers.IO)" in repository)
 
 # Transport, flows, polling, simulator, and DTC safety.
 check("Bluetooth SPP UUID is correct", '00001101-0000-1000-8000-00805F9B34FB' in manager)
@@ -78,6 +78,8 @@ pid_enum = widget.split("enum class PidType(", 1)[1].split("\n}", 1)[0]
 pid_names = re.findall(r"^\s*([A-Z][A-Z0-9_]+)\(0x", pid_enum, flags=re.MULTILINE)
 missing_decoder = [name for name in pid_names if f"PidType.{name}" not in decoder]
 check(f"decoder references every Phase 1 PID ({len(pid_names)} enum entries)", not missing_decoder and len(pid_names) >= 15)
+check("Commanded EGR and EGR Error are Mode 01 PIDs 2C/2D", 'COMMANDED_EGR(0x2C, "Commanded EGR", "%")' in widget and 'EGR_ERROR(0x2D, "EGR Error", "%")' in widget)
+check("EGR PID formulas and no-data handling are present", "PidType.COMMANDED_EGR -> a * 100.0 / 255.0" in decoder and "PidType.EGR_ERROR -> (a - 128.0) * 100.0 / 128.0" in decoder and '"7F01"' in decoder)
 check("decoder unit test file exists", (ROOT / "app/src/test/java/com/vortex800/dash/Mode01PidDecoderTest.kt").exists())
 
 # Parse XML and TOML; a structural check, not a Gradle build.

@@ -57,86 +57,105 @@ internal fun DashboardScreen(
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     if (isLandscape) {
-        // Landscape occupies only the visible area left by the compact app chrome. The cutout
-        // inset is local to this canvas, so stored widget geometry is relative to its safe bounds.
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxSize()
-                .clip(RoundedCornerShape(14.dp))
-                .background(hexToColor(profile.globalBackgroundColorHex, MaterialTheme.colorScheme.background)),
-        ) {
-            val canvasWidthDp = maxWidth.value
-            val canvasHeightDp = maxHeight.value
-            val landscapeLayouts = remember(profile.widgets, canvasWidthDp, canvasHeightDp) {
-                resolveLandscapeLayouts(profile.widgets, canvasWidthDp, canvasHeightDp)
-            }
-
-            if (editMode) {
-                val gridColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.07f)
-                Canvas(Modifier.fillMaxSize()) {
-                    val step = with(density) { profile.gridSizeDp.coerceAtLeast(4).dp.toPx() }
-                    var x = 0f
-                    while (x <= size.width) {
-                        drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), 1f)
-                        x += step
+        // The viewport remains fixed while the canvas grows to accommodate additional rows.
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val viewportHeightDp = maxHeight.value
+            val canvasWidthEstimateDp = maxWidth.value.coerceAtLeast(1f)
+            val hasLeadDial = profile.widgets.any { it.pidType == PidType.RPM && it.gaugeStyle == GaugeStyle.ANALOG_DIAL }
+            val usableWidthEstimate = if (hasLeadDial && profile.widgets.size > 1) canvasWidthEstimateDp * 0.68f else canvasWidthEstimateDp
+            val estimatedColumns = floor((usableWidthEstimate - 16f + 8f) / (120f + 8f)).toInt().coerceAtLeast(1)
+            val estimatedRows = ceil(profile.widgets.size.toDouble() / estimatedColumns).toInt().coerceAtLeast(1)
+            val maxConfiguredBottom = profile.widgets.maxOfOrNull { widget ->
+                if (widget.hasLandscapeGeometry()) (widget.landscapeYOffsetDp ?: 0f) + (widget.landscapeHeightDp ?: widget.heightDp)
+                else 0f
+            } ?: 0f
+            val unconfiguredCount = profile.widgets.count { !it.hasLandscapeGeometry() }
+            val configuredLayoutHeight = if (profile.widgets.any { it.hasLandscapeGeometry() }) {
+                maxConfiguredBottom + unconfiguredCount * 124f + 24f
+            } else 0f
+            val canvasHeightDp = maxOf(
+                viewportHeightDp,
+                configuredLayoutHeight,
+                16f + estimatedRows * 116f + (estimatedRows - 1).coerceAtLeast(0) * 8f + 24f,
+            )
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxWidth().height(canvasHeightDp.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(hexToColor(profile.globalBackgroundColorHex, MaterialTheme.colorScheme.background)),
+                ) {
+                    val canvasWidthDp = maxWidth.value
+                    val canvasHeight = maxHeight.value
+                    val landscapeLayouts = remember(profile.widgets, canvasWidthDp, canvasHeight) {
+                        resolveLandscapeLayouts(profile.widgets, canvasWidthDp, canvasHeight)
                     }
-                    var y = 0f
-                    while (y <= size.height) {
-                        drawLine(gridColor, Offset(0f, y), Offset(size.width, y), 1f)
-                        y += step
-                    }
-                }
-            }
 
-            profile.widgets.forEach { originalWidget ->
-                key(originalWidget.id) {
-                    val bounds = landscapeLayouts[originalWidget.id]
-                        ?: LandscapeWidgetBounds(8f, 8f, 120f, 72f)
-                    // These proxy dimensions are only for Compose placement and gesture math.
-                    // The update callback writes exclusively to landscape* fields, leaving all
-                    // portrait coordinates and dimensions unchanged.
-                    val placedWidget = originalWidget.copy(
-                        xOffsetDp = bounds.x,
-                        yOffsetDp = bounds.y,
-                        widthDp = bounds.width,
-                        heightDp = bounds.height,
-                        landscapeXOffsetDp = bounds.x,
-                        landscapeYOffsetDp = bounds.y,
-                        landscapeWidthDp = bounds.width,
-                        landscapeHeightDp = bounds.height,
-                    )
-                    DashboardWidgetFrame(
-                        widget = placedWidget,
-                        sourceWidget = originalWidget,
-                        isLandscape = true,
-                        profile = profile,
-                        repository = repository,
-                        editMode = editMode,
-                        snapToGrid = profile.snapToGrid,
-                        maxWidthDp = canvasWidthDp,
-                        maxHeightDp = canvasHeightDp,
-                        onWidgetUpdated = { changed ->
-                            onWidgetUpdated(
-                                originalWidget.copy(
-                                    landscapeXOffsetDp = changed.xOffsetDp,
-                                    landscapeYOffsetDp = changed.yOffsetDp,
-                                    landscapeWidthDp = changed.widthDp,
-                                    landscapeHeightDp = changed.heightDp,
-                                ),
+                    if (editMode) {
+                        val gridColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.07f)
+                        Canvas(Modifier.fillMaxSize()) {
+                            val step = with(density) { profile.gridSizeDp.coerceAtLeast(4).dp.toPx() }
+                            var x = 0f
+                            while (x <= size.width) {
+                                drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), 1f)
+                                x += step
+                            }
+                            var y = 0f
+                            while (y <= size.height) {
+                                drawLine(gridColor, Offset(0f, y), Offset(size.width, y), 1f)
+                                y += step
+                            }
+                        }
+                    }
+
+                    profile.widgets.forEach { originalWidget ->
+                        key(originalWidget.id) {
+                            val bounds = landscapeLayouts[originalWidget.id]
+                                ?: LandscapeWidgetBounds(8f, 8f, 120f, 116f)
+                            val placedWidget = originalWidget.copy(
+                                xOffsetDp = bounds.x,
+                                yOffsetDp = bounds.y,
+                                widthDp = bounds.width,
+                                heightDp = bounds.height,
+                                landscapeXOffsetDp = bounds.x,
+                                landscapeYOffsetDp = bounds.y,
+                                landscapeWidthDp = bounds.width,
+                                landscapeHeightDp = bounds.height,
                             )
-                        },
-                        onEditWidget = onEditWidget,
-                        modifier = Modifier.offset {
-                            IntOffset((bounds.x * density.density).roundToInt(), (bounds.y * density.density).roundToInt())
-                        }.size(bounds.width.dp, bounds.height.dp),
-                    )
+                            DashboardWidgetFrame(
+                                widget = placedWidget,
+                                sourceWidget = originalWidget,
+                                isLandscape = true,
+                                profile = profile,
+                                repository = repository,
+                                editMode = editMode,
+                                snapToGrid = profile.snapToGrid,
+                                maxWidthDp = canvasWidthDp,
+                                maxHeightDp = canvasHeight,
+                                onWidgetUpdated = { changed ->
+                                    onWidgetUpdated(
+                                        originalWidget.copy(
+                                            landscapeXOffsetDp = changed.xOffsetDp,
+                                            landscapeYOffsetDp = changed.yOffsetDp,
+                                            landscapeWidthDp = changed.widthDp,
+                                            landscapeHeightDp = changed.heightDp,
+                                        ),
+                                    )
+                                },
+                                onEditWidget = onEditWidget,
+                                modifier = Modifier.offset {
+                                    IntOffset((bounds.x * density.density).roundToInt(), (bounds.y * density.density).roundToInt())
+                                }.size(bounds.width.dp, bounds.height.dp),
+                            )
+                        }
+                    }
+                    if (profile.widgets.isEmpty()) {
+                        Text(
+                            "No panels yet. Enter Edit Mode and tap + Add Panel.",
+                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+                            modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                        )
+                    }
                 }
-            }
-            if (profile.widgets.isEmpty()) {
-                Text(
-                    "No panels yet. Enter Edit Mode and tap + Add Panel.",
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
-                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                )
             }
         }
     } else {
@@ -252,22 +271,20 @@ private fun resolveLandscapeLayouts(
         return buildAutomaticLandscapeGrid(widgets, width, height)
     }
 
-    // For newly added/unconfigured panels, search safe grid cells around already-positioned panels.
-    // Existing user landscape coordinates remain fixed and are never overwritten by auto-placement.
-    val margin = minOf(8f, width / 12f, height / 10f).coerceAtLeast(2f)
-    val gap = minOf(8f, width / 24f, height / 20f).coerceAtLeast(2f)
-    val minCellWidth = minOf(112f, (width - 2f * margin).coerceAtLeast(1f))
-    val minCellHeight = minOf(56f, (height - 2f * margin).coerceAtLeast(1f))
-    val maxCols = floor((width - 2f * margin + gap) / (minCellWidth + gap)).toInt().coerceAtLeast(1).coerceAtMost(6)
-    val maxRows = floor((height - 2f * margin + gap) / (minCellHeight + gap)).toInt().coerceAtLeast(1).coerceAtMost(6)
-    val cellWidth = ((width - 2f * margin - gap * (maxCols - 1)) / maxCols).coerceAtLeast(1f)
-    val cellHeight = ((height - 2f * margin - gap * (maxRows - 1)) / maxRows).coerceAtLeast(1f)
+    // New panels use consistent-width columns and 116dp rows. The canvas height is expanded
+    // above to make later rows available instead of squeezing new widgets into a final column.
+    val margin = 8f
+    val gap = 8f
+    val columns = floor((width - 2f * margin + gap) / (112f + gap)).toInt().coerceAtLeast(1).coerceAtMost(6)
+    val cellWidth = ((width - 2f * margin - gap * (columns - 1)) / columns).coerceAtLeast(1f)
+    val cellHeight = 116f
+    val maxRows = ceil((height - 2f * margin + gap) / (cellHeight + gap)).toInt().coerceAtLeast(1)
     val occupied = result.values.toMutableList()
 
     unconfigured.forEach { widget ->
         var candidate: LandscapeWidgetBounds? = null
         outer@ for (row in 0 until maxRows) {
-            for (column in 0 until maxCols) {
+            for (column in 0 until columns) {
                 val bounds = LandscapeWidgetBounds(
                     x = margin + column * (cellWidth + gap),
                     y = margin + row * (cellHeight + gap),
@@ -285,10 +302,10 @@ private fun resolveLandscapeLayouts(
         // In that exceptional case use a deterministic, in-bounds compact cell as the best-effort
         // start position; the panel remains editable and its chosen position is saved on first drag.
         val chosen = candidate ?: LandscapeWidgetBounds(
-            x = (width - minCellWidth - margin).coerceAtLeast(0f),
-            y = (height - minCellHeight - margin).coerceAtLeast(0f),
-            width = minCellWidth,
-            height = minCellHeight,
+            x = margin,
+            y = (occupied.maxOfOrNull { it.y + it.height } ?: margin) + gap,
+            width = cellWidth,
+            height = cellHeight,
         )
         result[widget.id] = chosen
         occupied += chosen
@@ -307,68 +324,36 @@ private fun buildAutomaticLandscapeGrid(
     height: Float,
 ): Map<String, LandscapeWidgetBounds> {
     if (widgets.isEmpty()) return emptyMap()
-    val margin = minOf(8f, width / 12f, height / 10f).coerceAtLeast(2f)
-    val gap = minOf(8f, width / 24f, height / 20f).coerceAtLeast(2f)
+    val margin = 8f
+    val gap = 8f
     val rpmDial = widgets.firstOrNull { it.pidType == PidType.RPM && it.gaugeStyle == GaugeStyle.ANALOG_DIAL }
-
+    val remaining = if (rpmDial != null && widgets.size > 1) widgets.filterNot { it.id == rpmDial.id } else widgets
+    val dialSize = if (rpmDial != null && widgets.size > 1) minOf(190f, (height - 2f * margin).coerceAtLeast(116f), (width * 0.30f).coerceAtLeast(116f)) else 0f
+    val rightStart = if (rpmDial != null && widgets.size > 1) margin + dialSize + gap else margin
+    val gridWidth = (width - rightStart - margin).coerceAtLeast(1f)
+    val columns = floor((gridWidth - 2f * margin + gap) / (112f + gap)).toInt().coerceAtLeast(1).coerceAtMost(6)
+    val tileWidth = ((gridWidth - gap * (columns - 1)) / columns).coerceAtLeast(1f)
+    val tileHeight = 116f
+    val layout = linkedMapOf<String, LandscapeWidgetBounds>()
     if (rpmDial != null && widgets.size > 1) {
-        val dialSize = minOf(190f, (height - 2f * margin).coerceAtLeast(1f), (width * 0.30f).coerceAtLeast(1f))
-        val rightStart = margin + dialSize + gap
-        val rightWidth = (width - rightStart - margin).coerceAtLeast(1f)
-        val remaining = widgets.filterNot { it.id == rpmDial.id }
-        val possibleCols = floor((rightWidth + gap) / (112f + gap)).toInt().coerceAtLeast(1).coerceAtMost(4)
-        val rowsFit = floor((height - 2f * margin + gap) / (56f + gap)).toInt().coerceAtLeast(1)
-        val desiredCols = ceil(remaining.size.toDouble() / rowsFit).toInt().coerceAtLeast(1)
-        val columns = minOf(remaining.size, possibleCols, maxOf(desiredCols, minOf(remaining.size, 3)))
-        val rows = ceil(remaining.size.toDouble() / columns).toInt().coerceAtLeast(1)
-        val tileWidth = ((rightWidth - gap * (columns - 1)) / columns).coerceAtLeast(1f)
-        val tileHeight = ((height - 2f * margin - gap * (rows - 1)) / rows).coerceAtLeast(1f)
-
-        // The lead dial is used only when the remaining grid can still provide usable tile widths.
-        if (tileWidth >= minOf(88f, rightWidth)) {
-            val layout = linkedMapOf<String, LandscapeWidgetBounds>()
-            layout[rpmDial.id] = LandscapeWidgetBounds(
-                x = margin,
-                y = ((height - dialSize) / 2f).coerceAtLeast(0f),
-                width = dialSize,
-                height = minOf(dialSize, height - 2f * margin).coerceAtLeast(1f),
-            )
-            remaining.forEachIndexed { index, widget ->
-                val column = index % columns
-                val row = index / columns
-                layout[widget.id] = LandscapeWidgetBounds(
-                    x = rightStart + column * (tileWidth + gap),
-                    y = margin + row * (tileHeight + gap),
-                    width = tileWidth,
-                    height = tileHeight,
-                )
-            }
-            return layout
-        }
+        layout[rpmDial.id] = LandscapeWidgetBounds(
+            x = margin,
+            y = margin,
+            width = dialSize,
+            height = minOf(dialSize, 190f).coerceAtLeast(116f),
+        )
     }
-
-    val possibleCols = floor((width - 2f * margin + gap) / (112f + gap)).toInt().coerceAtLeast(1).coerceAtMost(6)
-    val rowsFit = floor((height - 2f * margin + gap) / (56f + gap)).toInt().coerceAtLeast(1)
-    val desiredCols = ceil(widgets.size.toDouble() / rowsFit).toInt().coerceAtLeast(1)
-    val columns = minOf(possibleCols, widgets.size, maxOf(desiredCols, minOf(widgets.size, 3))).coerceAtLeast(1)
-    val rows = ceil(widgets.size.toDouble() / columns).toInt().coerceAtLeast(1)
-    val tileWidth = ((width - 2f * margin - gap * (columns - 1)) / columns).coerceAtLeast(1f)
-    val tileHeight = ((height - 2f * margin - gap * (rows - 1)) / rows).coerceAtLeast(1f)
-    val gridWidth = columns * tileWidth + (columns - 1) * gap
-    val gridHeight = rows * tileHeight + (rows - 1) * gap
-    val startX = ((width - gridWidth) / 2f).coerceAtLeast(0f)
-    val startY = ((height - gridHeight) / 2f).coerceAtLeast(0f)
-
-    return widgets.mapIndexed { index, widget ->
+    remaining.forEachIndexed { index, widget ->
         val column = index % columns
         val row = index / columns
-        widget.id to LandscapeWidgetBounds(
-            x = (startX + column * (tileWidth + gap)).coerceIn(0f, (width - tileWidth).coerceAtLeast(0f)),
-            y = (startY + row * (tileHeight + gap)).coerceIn(0f, (height - tileHeight).coerceAtLeast(0f)),
+        layout[widget.id] = LandscapeWidgetBounds(
+            x = rightStart + column * (tileWidth + gap),
+            y = margin + row * (tileHeight + gap),
             width = tileWidth,
             height = tileHeight,
         )
-    }.toMap()
+    }
+    return layout
 }
 
 @Composable

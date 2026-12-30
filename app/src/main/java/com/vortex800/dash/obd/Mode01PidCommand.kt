@@ -169,6 +169,8 @@ internal object Mode01ValueDecoder {
             PidType.TIMING_ADVANCE -> a / 2.0 - 64.0
             PidType.MAF -> (a * 256.0 + b) / 100.0
             PidType.THROTTLE_POSITION, PidType.FUEL_LEVEL -> a * 100.0 / 255.0
+            PidType.COMMANDED_EGR -> a * 100.0 / 255.0
+            PidType.EGR_ERROR -> (a - 128.0) * 100.0 / 128.0
             PidType.O2_VOLTAGE_B1S1, PidType.O2_VOLTAGE_B2S1 -> a / 200.0
             PidType.VOLTAGE -> (a * 256.0 + b) / 1000.0
             PidType.FUEL_CONSUMPTION_RATE -> (a * 256.0 + b) / 20.0

@@ -19,6 +19,7 @@ internal enum class GraphTimeWindow(val label: String, val durationMillis: Long)
     SECONDS_60("60s", 60_000L),
     MINUTES_3("3m", 180_000L),
     MINUTES_5("5m", 300_000L),
+    FULL_LOG("Full Log", Long.MAX_VALUE / 4),
 }
 
 internal enum class GraphDisplayMode(val label: String) {
@@ -55,8 +56,36 @@ internal class TelemetryGraphViewModel(
                         (readings.getOrNull(index))?.let { pid to it }
                     }.toMap()
                 }.collect { readings ->
-                    if (!mutablePaused.value) {
+                    if (!mutablePaused.value && !repository.replayState.value.isReplayActive) {
                         mutablePoints.value = history.append(readings, System.currentTimeMillis())
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            repository.replayFrames.collect { frames ->
+                if (repository.replayState.value.isReplayActive) {
+                    val pids = mutableSelectedPids.value.toSet()
+                    mutablePoints.value = frames.flatMap { frame ->
+                        frame.readings.filterKeys { it in pids }.mapNotNull { (pid, reading) ->
+                            val value = reading.value
+                            if (reading.status == com.vortex800.dash.model.SensorStatus.VALID && value != null && value.isFinite())
+                                TelemetryGraphPoint(pid, frame.timestampEpochMillis, value, reading.source) else null
+                        }
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            mutableSelectedPids.collect { pids ->
+                if (repository.replayState.value.isReplayActive) {
+                    val selected = pids.toSet()
+                    mutablePoints.value = repository.replayFrames.value.flatMap { frame ->
+                        frame.readings.filterKeys { it in selected }.mapNotNull { (pid, reading) ->
+                            val value = reading.value
+                            if (reading.status == com.vortex800.dash.model.SensorStatus.VALID && value != null && value.isFinite())
+                                TelemetryGraphPoint(pid, frame.timestampEpochMillis, value, reading.source) else null
+                        }
                     }
                 }
             }

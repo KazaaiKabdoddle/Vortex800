@@ -16,6 +16,9 @@ import com.vortex800.dash.model.PidType
 import com.vortex800.dash.model.ReadingSource
 import com.vortex800.dash.model.SensorReading
 import com.vortex800.dash.model.SensorStatus
+import com.vortex800.dash.replay.CsvReplayEngine
+import com.vortex800.dash.replay.CsvReplayFrame
+import com.vortex800.dash.replay.CsvReplaySession
 import com.vortex800.dash.obd.ElmAdapterVoltageDecoder
 import com.vortex800.dash.obd.GmMode22Dids
 import com.vortex800.dash.obd.Mode01PidCommand
@@ -31,6 +34,7 @@ import com.vortex800.dash.transport.ConnectionState
 import com.vortex800.dash.transport.ConnectionTarget
 import com.vortex800.dash.transport.ObdConnectionManager
 import com.vortex800.dash.transport.WifiGatewayInfo
+import com.vortex800.dash.transport.UsbSerialDeviceInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
@@ -54,6 +58,34 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.FilterInputStream
+import java.io.FilterOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.io.File
+
+/** One captured adapter byte-stream frame, timestamped and tagged with its active transport/header. */
+data class CsvReplayState(
+    val isReplayActive: Boolean = false,
+    val replayFileName: String = "",
+    val isPlaying: Boolean = false,
+    val currentIndex: Int = 0,
+    val totalFrames: Int = 0,
+    val elapsedSec: Double = 0.0,
+    val totalDurationSec: Double = 0.0,
+    val playbackSpeed: Int = 1,
+)
+
+data class TerminalTrafficFrame(
+    val timestamp: String,
+    val direction: String,
+    val payload: String,
+    val headerContext: String,
+    val source: String,
+) {
+    fun asLine(): String = "$timestamp [$source] $direction ${payload.ifBlank { "<empty>" }}  | header=$headerContext"
+}
 
 /**
  * Single serialized command channel for a J1850 VPW PCM. Every actual command is run in order
@@ -61,9 +93,29 @@ import java.io.OutputStream
  */
 class ObdRepository(context: Context) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val connectionManager = ObdConnectionManager(context.applicationContext)
+    private val appContext = context.applicationContext
+    private val replayFile = File(appContext.filesDir, "last-csv-replay.csv")
+    private val replayPreferences = appContext.getSharedPreferences("csv_replay_session", Context.MODE_PRIVATE)
+    private val mutableReplayState = MutableStateFlow(CsvReplayState())
+    val replayState: StateFlow<CsvReplayState> = mutableReplayState.asStateFlow()
+    private val mutableReplayFrames = MutableStateFlow<List<CsvReplayFrame>>(emptyList())
+    val replayFrames: StateFlow<List<CsvReplayFrame>> = mutableReplayFrames.asStateFlow()
+    private var replaySession: CsvReplaySession? = null
+    private var replayJob: Job? = null
+    private val connectionManager = ObdConnectionManager(appContext)
     private val commandMutex = Mutex()
     private val connectionMutex = Mutex()
+    private val mutableTerminalCapture = MutableStateFlow<List<TerminalTrafficFrame>>(emptyList())
+    val terminalCapture: StateFlow<List<TerminalTrafficFrame>> = mutableTerminalCapture.asStateFlow()
+    private val mutableTapBackgroundPolling = MutableStateFlow(false)
+    val tapBackgroundPolling: StateFlow<Boolean> = mutableTapBackgroundPolling.asStateFlow()
+    private val mutableBusMonitorActive = MutableStateFlow(false)
+    val busMonitorActive: StateFlow<Boolean> = mutableBusMonitorActive.asStateFlow()
+    @Volatile private var backgroundTrafficActive = false
+    @Volatile private var terminalPauseRequested = false
+    @Volatile private var activeTrafficSource = "BT"
+    @Volatile private var currentHeaderContext = "functional/default"
+    private var busMonitorJob: Job? = null
 
     private val mutableConnectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
     val connectionState: StateFlow<ConnectionState> = mutableConnectionState.asStateFlow()
@@ -102,6 +154,25 @@ class ObdRepository(context: Context) : AutoCloseable {
     private var reconnectJob: Job? = null
     private var lastConnectionTarget: ConnectionTarget? = null
     private var lastCommandCompletedAtMs: Long = 0L
+    init {
+        scope.launch {
+            if (replayPreferences.getBoolean("restore_last_session", true) && replayFile.isFile) {
+                runCatching {
+                    val session = CsvReplayEngine.parse(replayFile.readText(Charsets.UTF_8))
+                    replaySession = session
+                    val fileName = replayPreferences.getString("file_name", replayFile.name) ?: replayFile.name
+                    mutableReplayState.value = CsvReplayState(
+                        isReplayActive = true, replayFileName = fileName, totalFrames = session.frames.size,
+                        elapsedSec = 0.0, totalDurationSec = session.totalDurationSec, playbackSpeed = 1,
+                    )
+                    emitReplayFrame(0)
+                }.onFailure {
+                    replayFile.delete()
+                    replayPreferences.edit().clear().apply()
+                }
+            }
+        }
+    }
 
     fun sensorFlow(pidType: PidType): StateFlow<SensorReading> = sensorReadings.getValue(pidType)
 
@@ -147,6 +218,7 @@ class ObdRepository(context: Context) : AutoCloseable {
     }
 
     suspend fun connectBluetooth(address: String): Boolean {
+        if (mutableReplayState.value.isReplayActive) return false
         reconnectJob?.cancel()
         val target = ConnectionTarget.BluetoothSpp(address)
         lastConnectionTarget = target
@@ -160,15 +232,122 @@ class ObdRepository(context: Context) : AutoCloseable {
     suspend fun detectOpenWifiPort(host: String): Int? = connectionManager.detectOpenWifiPort(host)
 
     suspend fun connectWifi(host: String, port: Int): Boolean {
+        if (mutableReplayState.value.isReplayActive) return false
         reconnectJob?.cancel()
         val target = ConnectionTarget.WifiTcp(host, port)
         lastConnectionTarget = target
         return connectTarget(target)
     }
 
+    suspend fun getUsbSerialDevices(): List<UsbSerialDeviceInfo> = withContext(Dispatchers.IO) {
+        connectionManager.getUsbSerialDevices()
+    }
+
+    suspend fun connectUsb(deviceId: Int, baudRate: Int): Boolean {
+        if (mutableReplayState.value.isReplayActive) return false
+        reconnectJob?.cancel()
+        val target = ConnectionTarget.UsbSerial(deviceId, baudRate)
+        lastConnectionTarget = target
+        return connectTarget(target)
+    }
+
+    /** Load a CSV into the shared telemetry streams; live transports and simulator are stopped first. */
+    suspend fun loadCsvReplay(csv: String, fileName: String) = withContext(Dispatchers.IO) {
+        val parsed = CsvReplayEngine.parse(csv)
+        replayJob?.cancelAndJoin()
+        disconnect()
+        replayFile.writeText(csv, Charsets.UTF_8)
+        replayPreferences.edit().putBoolean("restore_last_session", true).putString("file_name", fileName).apply()
+        replaySession = parsed
+        mutableReplayState.value = CsvReplayState(
+            isReplayActive = true, replayFileName = fileName, isPlaying = false,
+            currentIndex = 0, totalFrames = parsed.frames.size, elapsedSec = 0.0,
+            totalDurationSec = parsed.totalDurationSec, playbackSpeed = 1,
+        )
+        emitReplayFrame(0)
+    }
+
+    fun setReplayPlaying(playing: Boolean) {
+        val state = mutableReplayState.value
+        if (!state.isReplayActive) return
+        if (!playing) {
+            replayJob?.cancel()
+            mutableReplayState.value = state.copy(isPlaying = false)
+            return
+        }
+        if (state.currentIndex >= state.totalFrames - 1) {
+            seekReplayFrame(0)
+        }
+        replayJob?.cancel()
+        mutableReplayState.value = mutableReplayState.value.copy(isPlaying = true)
+        replayJob = scope.launch {
+            while (isActive) {
+                val current = mutableReplayState.value
+                val session = replaySession ?: break
+                if (!current.isReplayActive || current.currentIndex >= session.frames.lastIndex) break
+                val before = session.frames[current.currentIndex].elapsedSec
+                val after = session.frames[current.currentIndex + 1].elapsedSec
+                val waitMillis = (((after - before).coerceAtLeast(0.02) * 1000.0) / current.playbackSpeed).toLong().coerceIn(20L, 10_000L)
+                delay(waitMillis)
+                if (mutableReplayState.value.isPlaying) emitReplayFrame((mutableReplayState.value.currentIndex + 1).coerceAtMost(session.frames.lastIndex))
+            }
+            mutableReplayState.value = mutableReplayState.value.copy(isPlaying = false)
+        }
+    }
+
+    fun setReplaySpeed(speed: Int) {
+        if (speed in setOf(1, 2, 5, 10)) mutableReplayState.value = mutableReplayState.value.copy(playbackSpeed = speed)
+    }
+
+    fun seekReplayFrame(index: Int) {
+        val session = replaySession ?: return
+        replayJob?.cancel()
+        val wasPlaying = mutableReplayState.value.isPlaying
+        mutableReplayState.value = mutableReplayState.value.copy(isPlaying = false)
+        emitReplayFrame(index.coerceIn(0, session.frames.lastIndex))
+        if (wasPlaying) setReplayPlaying(true)
+    }
+
+    fun stepReplay(delta: Int) {
+        val state = mutableReplayState.value
+        if (!state.isReplayActive) return
+        replayJob?.cancel()
+        mutableReplayState.value = state.copy(isPlaying = false)
+        seekReplayFrame((state.currentIndex + delta).coerceIn(0, state.totalFrames - 1))
+    }
+
+    suspend fun unloadCsvReplay() = withContext(Dispatchers.IO) {
+        replayJob?.cancelAndJoin()
+        replayJob = null
+        replaySession = null
+        mutableReplayFrames.value = emptyList()
+        replayFile.delete()
+        replayPreferences.edit().clear().apply()
+        mutableReplayState.value = CsvReplayState()
+        resetSensorReadings()
+        if (mutableConnectionState.value !is ConnectionState.Connected) mutableConnectionState.value = ConnectionState.Disconnected
+    }
+
+    private fun emitReplayFrame(index: Int) {
+        val session = replaySession ?: return
+        val safeIndex = index.coerceIn(0, session.frames.lastIndex)
+        val frame = session.frames[safeIndex]
+        frame.readings.forEach { (pid, reading) -> mutableSensorReadings.getValue(pid).value = reading }
+        mutableReplayFrames.value = session.frames.take(safeIndex + 1)
+        mutableReplayState.value = mutableReplayState.value.copy(
+            isReplayActive = true, currentIndex = safeIndex, elapsedSec = frame.elapsedSec,
+            totalFrames = session.frames.size, totalDurationSec = session.totalDurationSec,
+        )
+    }
+
     private suspend fun connectTarget(target: ConnectionTarget, fromAutoReconnect: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        if (mutableReplayState.value.isReplayActive) return@withContext false
         connectionMutex.withLock {
             if (!fromAutoReconnect) reconnectJob?.cancel()
+            mutableBusMonitorActive.value = false
+            busMonitorJob?.cancelAndJoin()
+            busMonitorJob = null
+            terminalPauseRequested = false
             pollJob?.cancelAndJoin()
             connectionManager.stopSimulator()
             connectionManager.closeActiveTransport()
@@ -184,10 +363,22 @@ class ObdRepository(context: Context) : AutoCloseable {
                 val session = when (target) {
                     is ConnectionTarget.BluetoothSpp -> connectionManager.openBluetooth(target.address)
                     is ConnectionTarget.WifiTcp -> connectionManager.openWifi(target.host, target.port)
+                    is ConnectionTarget.UsbSerial -> connectionManager.connectUsb(target.deviceId, target.baudRate)
                 }
-                activeInputStream = session.inputStream
-                activeOutputStream = session.outputStream
-                activeConnection = ObdDeviceConnection(session.inputStream, session.outputStream, Dispatchers.IO)
+                activeTrafficSource = when {
+                    session.displayName.startsWith("Wi-Fi TCP") -> "WIFI"
+                    session.displayName.startsWith("USB Serial") -> "[USB]"
+                    else -> "BT"
+                }
+                currentHeaderContext = "functional/default"
+                val tappedInput = TrafficTapInputStream(session.inputStream) { payload -> recordTraffic("RX <", payload) }
+                val tappedOutput = TrafficTapOutputStream(session.outputStream) { payload ->
+                    updateHeaderContext(payload)
+                    recordTraffic("TX >", payload)
+                }
+                activeInputStream = tappedInput
+                activeOutputStream = tappedOutput
+                activeConnection = ObdDeviceConnection(tappedInput, tappedOutput, Dispatchers.IO)
                 mutableConnectionState.value = ConnectionState.InitializingVPW
                 initializeVpWInRequiredOrder()
                 mutableConnectionState.value = ConnectionState.Connected(session.displayName)
@@ -221,14 +412,20 @@ class ObdRepository(context: Context) : AutoCloseable {
 
     /** Explicitly enable desk simulation. Simulated values are tagged and never reported as PCM data. */
     suspend fun startSimulator() = withContext(Dispatchers.IO) {
+        if (mutableReplayState.value.isReplayActive) return@withContext
         reconnectJob?.cancel()
         connectionMutex.withLock {
             reconnectJob?.cancel()
+            mutableBusMonitorActive.value = false
+            busMonitorJob?.cancelAndJoin()
+            busMonitorJob = null
+            terminalPauseRequested = false
             pollJob?.cancelAndJoin()
             connectionManager.closeActiveTransport()
             activeConnection = null
             activeInputStream = null
             activeOutputStream = null
+            activeTrafficSource = "SIM"
             lastConnectionTarget = null
             lastCommandCompletedAtMs = 0L
             resetSessionCapabilities()
@@ -245,6 +442,10 @@ class ObdRepository(context: Context) : AutoCloseable {
         reconnectJob?.cancel()
         connectionMutex.withLock {
             reconnectJob?.cancel()
+            mutableBusMonitorActive.value = false
+            busMonitorJob?.cancelAndJoin()
+            busMonitorJob = null
+            terminalPauseRequested = false
             pollJob?.cancelAndJoin()
             pollJob = null
             connectionManager.stopSimulator()
@@ -406,6 +607,7 @@ class ObdRepository(context: Context) : AutoCloseable {
             try {
                 while (isActive) {
                     if (mutableConnectionState.value !is ConnectionState.Connected) break
+                    if (terminalPauseRequested) { delay(25L); continue }
                     val pidsThisCycle = (mutableActiveWidgets.value.map { it.pidType } + mutableAdditionalPollPids.value).distinct()
                     if (pidsThisCycle.isEmpty()) {
                         delay(IDLE_POLL_DELAY_MS)
@@ -414,9 +616,11 @@ class ObdRepository(context: Context) : AutoCloseable {
 
                     for (pid in pidsThisCycle) {
                         if (!isActive) break
+                        if (terminalPauseRequested) break
                         // Re-check just before TX: removed/hidden panels must not leave a stale PID queued.
                         if (!isPidRequiredForPolling(pid)) continue
                         try {
+                            backgroundTrafficActive = true
                             pollPid(pid)
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -439,6 +643,8 @@ class ObdRepository(context: Context) : AutoCloseable {
                             } else {
                                 publishError(pid, rawResponse = raw, reason = "Invalid or unsuccessful response: ${describeError(error)}")
                             }
+                        } finally {
+                            backgroundTrafficActive = false
                         }
                     }
                     val activeNow = (mutableActiveWidgets.value.map { it.pidType } + mutableAdditionalPollPids.value).distinct()
@@ -606,6 +812,191 @@ class ObdRepository(context: Context) : AutoCloseable {
         }
 
         if (isPidRequiredForPolling(pid)) publishNoData(pid, lastRawResponse)
+    }
+
+    fun setTapBackgroundPolling(enabled: Boolean) {
+        mutableTapBackgroundPolling.value = enabled
+    }
+
+    fun clearTerminalCapture() {
+        synchronized(mutableTerminalCapture) { mutableTerminalCapture.value = emptyList() }
+    }
+
+    fun terminalCaptureText(): String = buildString {
+        appendLine("Vortex800 J1850 VPW Raw Capture")
+        appendLine("Captured frames: ${mutableTerminalCapture.value.size}")
+        appendLine("Format: timestamp [source] TX/RX payload | header context")
+        mutableTerminalCapture.value.forEach { appendLine(it.asLine()) }
+    }
+
+    /** Manual raw AT/OBD command; shares commandMutex and the existing 50 ms completion cooldown. */
+    suspend fun sendTerminalCommand(command: String): String = withContext(Dispatchers.IO) {
+        val normalized = command.trim()
+        require(normalized.isNotEmpty()) { "Enter an AT or OBD command." }
+        require('\r' !in normalized && '\n' !in normalized) { "Send one command at a time; line breaks are not allowed." }
+        check(!mutableBusMonitorActive.value) { "Stop the bus monitor before sending a manual command." }
+        val state = mutableConnectionState.value
+        if (state is ConnectionState.Connected && state.transportName == "Simulator Mode") {
+            recordTraffic("TX >", normalized, sourceOverride = "SIM")
+            val message = "SIMULATOR: raw commands are not transmitted; connect to a real adapter."
+            recordTraffic("RX <", message, sourceOverride = "SIM")
+            return@withContext message
+        }
+        terminalPauseRequested = true
+        try {
+            commandMutex.withLock { executeRawAdapterCommandLocked(normalized) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            "ERROR: ${error.message ?: error.javaClass.simpleName}"
+        } finally {
+            terminalPauseRequested = false
+        }
+    }
+
+    /** Starts ELM ATMA monitor mode. Normal polling is paused until stopBusMonitor completes. */
+    suspend fun startBusMonitor(): String = withContext(Dispatchers.IO) {
+        requireRealTerminalConnection()
+        check(!mutableBusMonitorActive.value) { "Bus monitor is already active." }
+        terminalPauseRequested = true
+        try {
+            commandMutex.withLock {
+                val headers = executeRawAdapterCommandLocked("ATH1")
+                if (!headers.contains("OK", ignoreCase = true)) throw IOException("Adapter did not enable headers: $headers")
+                transmitRawAdapterCommandLocked("ATMA")
+                currentHeaderContext = "ATMA (ATH1 headers)"
+            }
+            mutableBusMonitorActive.value = true
+            busMonitorJob = scope.launch(Dispatchers.IO) {
+                val input = activeInputStream ?: return@launch
+                while (isActive && mutableBusMonitorActive.value) {
+                    try {
+                        if (input.available() > 0) {
+                            val byte = input.read()
+                            if (byte < 0 || byte == PROMPT_CHAR_CODE) break
+                            // The tapped stream groups received bytes into CR/prompt-terminated frames.
+                        } else delay(8L)
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (error: Exception) {
+                        recordTraffic("RX <", "BUS MONITOR READ ERROR: ${error.message}")
+                        break
+                    }
+                }
+            }
+            "ATMA monitor active. Header display enabled; polling paused."
+        } catch (error: Exception) {
+            terminalPauseRequested = false
+            throw error
+        }
+    }
+
+    /** Sends a single stop character, drains the monitor prompt, restores ATH0, then resumes polling. */
+    suspend fun stopBusMonitor(): String = withContext(Dispatchers.IO) {
+        if (!mutableBusMonitorActive.value) return@withContext "Bus monitor is not active."
+        try {
+            commandMutex.withLock {
+                val output = activeOutputStream ?: throw IOException("OBD output stream is not connected.")
+                output.write(byteArrayOf(' '.code.toByte()))
+                output.flush()
+                lastCommandCompletedAtMs = SystemClock.elapsedRealtime().coerceAtLeast(1L)
+                mutableBusMonitorActive.value = false
+                busMonitorJob?.join()
+                val input = activeInputStream ?: throw IOException("OBD input stream is not connected.")
+                readRawAdapterResponse(input)
+                val result = executeRawAdapterCommandLocked("ATH0")
+                currentHeaderContext = "functional/default"
+                result
+            }
+        } finally {
+            mutableBusMonitorActive.value = false
+            busMonitorJob?.cancel()
+            busMonitorJob = null
+            terminalPauseRequested = false
+        }
+    }
+
+    private fun requireRealTerminalConnection() {
+        val state = mutableConnectionState.value
+        check(state is ConnectionState.Connected && state.transportName != "Simulator Mode" && activeConnection != null) {
+            "Connect a real Bluetooth SPP, Wi-Fi TCP, or USB Serial adapter before monitoring the VPW bus."
+        }
+    }
+
+    private suspend fun transmitRawAdapterCommandLocked(command: String) {
+        val last = lastCommandCompletedAtMs
+        if (last > 0L) {
+            val remaining = MIN_INTER_COMMAND_DELAY_MS - (SystemClock.elapsedRealtime() - last)
+            if (remaining > 0L) delay(remaining)
+        }
+        val output = activeOutputStream ?: throw IOException("OBD output stream is not connected.")
+        try {
+            withContext(Dispatchers.IO) {
+                output.write((command + "\r").toByteArray(Charsets.US_ASCII))
+                output.flush()
+            }
+        } finally {
+            lastCommandCompletedAtMs = SystemClock.elapsedRealtime().coerceAtLeast(1L)
+        }
+    }
+
+    private fun updateHeaderContext(payload: String) {
+        val compact = payload.trim().replace(Regex("\\s+"), " ")
+        if (compact.startsWith("ATSH", ignoreCase = true)) {
+            val header = compact.substring(4).trim().replace(Regex("(?i)([0-9a-f]{2})(?=[0-9a-f])"), "\$1 ").trim()
+            currentHeaderContext = header.ifBlank { "ATSH pending" }
+        } else if (compact.equals("ATH0", ignoreCase = true)) {
+            currentHeaderContext = "functional/default"
+        }
+    }
+
+    private fun recordTraffic(direction: String, payload: String, sourceOverride: String? = null) {
+        if (backgroundTrafficActive && !mutableTapBackgroundPolling.value) return
+        val timestamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
+        val frame = TerminalTrafficFrame(timestamp, direction, payload.trimEnd('\r', '\n'), currentHeaderContext, sourceOverride ?: activeTrafficSource)
+        synchronized(mutableTerminalCapture) {
+            mutableTerminalCapture.value = (mutableTerminalCapture.value + frame).takeLast(MAX_TERMINAL_FRAMES)
+        }
+    }
+
+    private class TrafficTapInputStream(
+        input: InputStream,
+        private val onFrame: (String) -> Unit,
+    ) : FilterInputStream(input) {
+        private val pending = StringBuilder()
+        @Synchronized override fun read(): Int {
+            val value = super.read()
+            if (value >= 0) collect(value)
+            return value
+        }
+        @Synchronized override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            val count = super.read(buffer, offset, length)
+            if (count > 0) for (index in offset until offset + count) collect(buffer[index].toInt() and 0xFF)
+            return count
+        }
+        private fun collect(value: Int) {
+            if (value == 0x3E) {
+                if (pending.isNotEmpty()) { onFrame(pending.toString()); pending.setLength(0) }
+                onFrame(">")
+            } else if (value == 13 || value == 10) {
+                if (pending.isNotEmpty()) { onFrame(pending.toString()); pending.setLength(0) }
+            } else if (value in 0x20..0x7E) pending.append(value.toChar())
+            else pending.append(String.format(Locale.US, "\\x%02X", value))
+        }
+    }
+
+    private class TrafficTapOutputStream(
+        output: OutputStream,
+        private val onFrame: (String) -> Unit,
+    ) : FilterOutputStream(output) {
+        @Synchronized override fun write(bytes: ByteArray, offset: Int, length: Int) {
+            out.write(bytes, offset, length)
+            val text = String(bytes, offset, length, Charsets.US_ASCII).trimEnd('\r', '\n')
+            if (text.isNotEmpty()) onFrame(if (text.isBlank()) "<space/stop character>" else text)
+        }
+        @Synchronized override fun write(value: Int) {
+            out.write(value)
+            if (value != 13 && value != 10) onFrame(value.toChar().toString())
+        }
     }
 
     /** Literal adapter command path sharing the exact same mutex and completion-to-start cooldown. */
@@ -893,14 +1284,17 @@ class ObdRepository(context: Context) : AutoCloseable {
                 "SAE J1850 VPW initialization failed. Verify adapter power, PCM bench power/grounds, Class 2 wiring, and try again. $allText".trim()
             chain.any { it.javaClass.simpleName == "NoDataException" } ->
                 "The adapter/PCM did not return data. Check the connection and PCM power. $allText".trim()
-            error is SecurityException -> error.message ?: "Bluetooth permission was not granted."
+            error is SecurityException -> error.message ?: "Bluetooth or USB permission was not granted."
             else -> error.message?.takeIf(String::isNotBlank) ?: "${error.javaClass.simpleName}: OBD connection failed."
         }
     }
 
     override fun close() {
+        mutableBusMonitorActive.value = false
+        busMonitorJob?.cancel()
         pollJob?.cancel()
         reconnectJob?.cancel()
+        replayJob?.cancel()
         connectionManager.close()
         activeConnection = null
         activeInputStream = null
@@ -913,6 +1307,7 @@ class ObdRepository(context: Context) : AutoCloseable {
 
     companion object {
         const val MIN_INTER_COMMAND_DELAY_MS = 50L
+        private const val MAX_TERMINAL_FRAMES = 500
         private const val POLL_CYCLE_DELAY_MS = 100L
         private const val IDLE_POLL_DELAY_MS = 100L
         private const val PID_MAX_RETRIES = 3
