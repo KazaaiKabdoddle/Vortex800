@@ -213,3 +213,47 @@ See [`docs/DIAGNOSTIC_ACCURACY_CHANGE_REPORT.md`](docs/DIAGNOSTIC_ACCURACY_CHANG
 ## Repository hygiene and history
 
 `.gitignore` excludes Android/Gradle outputs, IDE files, machine-specific SDK configuration, local exports, and signing secrets. Official Gradle Wrapper files should be committed so clean clones use the configured Gradle distribution. The wrapper launcher scripts/JAR are not included in this source handoff and must be generated with the official Gradle Wrapper task. Previous phase and fix records are preserved under [`docs/history/`](docs/history/README.md); older reports reflect the checks and limitations at the time they were written.
+
+## Acknowledgments
+
+Vortex800 is made possible in part by the open-source community. We sincerely thank the developers, maintainers, and contributors whose projects, libraries, documentation, and technical resources helped us build this application.
+
+### Open-Source Libraries and Frameworks
+
+- **[Kotlin](https://github.com/JetBrains/kotlin)** — The programming language used to develop Vortex800.
+- **[AndroidX and Jetpack Compose](https://github.com/androidx/androidx)** — Android libraries and UI tools used to build the dashboard, live graphs, diagnostics, connection screens, and terminal interface.
+- **[Material Components for Android](https://github.com/material-components/material-components-android)** — Material Design components and resources. Listed as a related resource; direct dependency status should be verified.
+- **[Kotlin Coroutines](https://github.com/Kotlin/kotlinx.coroutines)** — Asynchronous processing and coroutine-based operations.
+- **[Kotlin Serialization](https://github.com/Kotlin/kotlinx.serialization)** — Serialization support for structured data and saved configurations.
+- **[Android Preferences DataStore](https://developer.android.com/topic/libraries/architecture/datastore)** — Persistent storage for application preferences.
+- **[kotlin-obd-api](https://github.com/eltonvs/kotlin-obd-api)** — An open-source OBD-II library used in Vortex800's diagnostic communication implementation.
+- **[usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android)** — An open-source USB serial communication library used to support compatible USB serial adapters.
+- **[JUnit 4](https://github.com/junit-team/junit4)** — The testing framework used for automated tests.
+
+### Automotive Diagnostics and Technical References
+
+We acknowledge the publicly available technical documentation and automotive diagnostic resources that informed our work on older GM vehicles.
+
+- **[SAE International](https://www.sae.org/)** — Automotive engineering standards and technical publications.
+- **[Android Developers](https://developer.android.com/)** — Official Android development documentation.
+- **[Chevrolet Owner Center](https://www.chevrolet.com/support/vehicle/manuals-guides)** — Chevrolet owner's manuals and vehicle documentation.
+- **[GM Service Information](https://www.acdelcotds.com/)** — Official GM service information resources, where available.
+- **[OBD Solutions](https://www.obdsol.com/)** — Public technical resources related to OBD-II communications and diagnostic interfaces.
+
+These resources helped guide our research into SAE J1850 VPW / GM Class 2 communications, standard OBD-II modes and PIDs, diagnostic trouble codes, and GM powertrain control modules.
+
+Specific diagnostic definitions and enhanced GM data support must be verified against the relevant PCM operating system, calibration, and actual vehicle responses.
+
+### Hands-On Testing
+
+Vortex800's primary development and validation target is the **2000 Chevrolet Silverado 1500 GMT800 with the 5.3L LM7 V8 and GM P01 PCM**.
+
+The application combines independent development, open-source software, automotive diagnostic research, and hands-on testing. Compilation and software tests alone do not establish compatibility with every vehicle, PCM calibration, or adapter.
+
+### Community and Contributors
+
+Thank you to the open-source developers, automotive enthusiasts, independent developers, diagnostic researchers, and community members who share their knowledge and help make independent automotive software possible.
+
+Vortex800 is an independent project. Unless explicitly stated otherwise, the projects and organizations acknowledged here are not affiliated with, endorsed by, or responsible for Vortex800.
+
+Third-party projects retain their respective licenses and copyrights. Please consult their original repositories and license files for applicable terms.
