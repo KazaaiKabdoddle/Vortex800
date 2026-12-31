@@ -246,7 +246,7 @@ Specific diagnostic definitions and enhanced GM data support must be verified ag
 
 ### Hands-On Testing
 
-Vortex800's primary development and validation target is the **2000 Chevrolet Silverado 1500 GMT800 with the 5.3L LM7 V8 and GM P01 PCM**.
+Vortex800's primary development and validation target is the **2000-2007 Chevrolet Silverado 1500 GMT800 with the 5.3L LM7 V8 and GM P01 PCM**.
 
 The application combines independent development, open-source software, automotive diagnostic research, and hands-on testing. Compilation and software tests alone do not establish compatibility with every vehicle, PCM calibration, or adapter.
 
