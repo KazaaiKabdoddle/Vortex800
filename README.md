@@ -12,6 +12,7 @@
 | :---: | :---: |
 | ![Graphs](docs/screenshots/4_live_graphs.png) | ![Terminal](docs/screenshots/5_j1850_terminal.png) |
 
+Everyhing i do here is to leave this cold world i lose myself in my work sorry for being me im just real.
 Built for personal use because you shouldn't have to pay big tech companies or monthly subscriptions just to read live telemetry, graph sensors, and diagnose your own truck. Free and open-source for everyone.
 
 # Vortex800
