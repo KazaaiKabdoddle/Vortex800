@@ -1,6 +1,17 @@
 <p align="center">
   <img src="Vortex800.png" alt="Vortex800 — OBD-II Diagnostic Power at Your Fingertips" width="800">
 </p>
+
+## Screenshots
+
+| Dashboard (Vortex Crimson) | Connection (BT / Wi-Fi / USB) | DTCs, Freeze Frame & VIN |
+| :---: | :---: | :---: |
+| ![Dashboard](docs/screenshots/1_dashboard_crimson.png) | ![Link](docs/screenshots/2_link_connections.png) | ![DTCs](docs/screenshots/3_dtc_freeze_frame.png) |
+
+| Live Multi-Channel Graphs | J1850 VPW Raw Hex Terminal |
+| :---: | :---: |
+| ![Graphs](docs/screenshots/4_live_graphs.png) | ![Terminal](docs/screenshots/5_j1850_terminal.png) |
+
 Built for personal use because you shouldn't have to pay big tech companies or monthly subscriptions just to read live telemetry, graph sensors, and diagnose your own truck. Free and open-source for everyone.
 
 # Vortex800
