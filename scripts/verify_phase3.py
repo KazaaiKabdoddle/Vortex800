@@ -38,7 +38,7 @@ colors = read("app/src/main/java/com/vortex800/dash/ui/ThemeColors.kt")
 check("project namespace is com.vortex800.dash", 'namespace = "com.vortex800.dash"' in app_gradle)
 check("applicationId is com.vortex800.dash", 'applicationId = "com.vortex800.dash"' in app_gradle)
 check("root Gradle project is Vortex800", 'rootProject.name = "Vortex800"' in settings)
-check("Phase 4 release version is 1.0.0 / code 4", 'versionName = "1.0.0"' in app_gradle and 'versionCode = 4' in app_gradle)
+check("release version is 1.1.0 / code 5", 'versionName = "1.1.0"' in app_gradle and 'versionCode = 5' in app_gradle)
 
 # Gauge family and per-PID observation.
 for composable in ("AnalogDialGauge", "DigitalNumberGauge", "ProgressBarGauge", "SparklineGauge"):

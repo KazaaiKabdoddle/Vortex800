@@ -29,7 +29,7 @@ background = background_path.read_text(encoding="utf-8")
 
 # Root inset order / header breathing room.
 check("root Scaffold applies statusBarsPadding before fillMaxSize", ".statusBarsPadding()" in app and app.index(".statusBarsPadding()") < app.index(".fillMaxSize()", app.index("modifier = Modifier", app.index("Scaffold("))))
-check("root screen draws themed background under status-bar inset", ".background(MaterialTheme.colorScheme.background)\n                .statusBarsPadding()" in app)
+check("root screen draws themed background before conditional status-bar inset", ".background(MaterialTheme.colorScheme.background)\n                .then(if (fullScreenHud) Modifier else Modifier.statusBarsPadding())" in app or ".background(MaterialTheme.colorScheme.background)\n                .statusBarsPadding()" in app)
 check("portrait header has at least 8 dp internal top breathing room", "Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)" in app)
 check("landscape header has at least 8 dp vertical breathing room", ".padding(horizontal = 10.dp, vertical = 8.dp)" in app)
 check("duplicate header-local top insets removed", "windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))" not in app)

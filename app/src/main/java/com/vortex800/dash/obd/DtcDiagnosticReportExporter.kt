@@ -1,5 +1,6 @@
 package com.vortex800.dash.obd
 
+import com.vortex800.dash.repository.PcmInfoSnapshot
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -27,6 +28,8 @@ object DtcDiagnosticReportExporter {
         gmMisfireScanTimestampEpochMillis: Long? = null,
         gmMisfireScanError: String? = null,
         gmMisfireScanInProgress: Boolean = false,
+        freezeFrame: List<FreezeFrameValue> = emptyList(),
+        pcmInfo: PcmInfoSnapshot? = null,
         vehicleTarget: String = DEFAULT_VEHICLE_TARGET,
     ): String = buildString {
         appendLine("Vortex800 DTC Diagnostics Report")
@@ -104,6 +107,29 @@ object DtcDiagnosticReportExporter {
                 }
                 appendLine("Error: ${gmMisfireScanError?.takeIf(String::isNotBlank) ?: "No GM misfire result was captured."}")
             }
+        }
+
+        appendLine()
+        appendLine("MODE 02 FREEZE FRAME SNAPSHOT")
+        appendLine("-----------------------------")
+        if (freezeFrame.isEmpty()) appendLine("Not queried") else freezeFrame.forEach { item ->
+            appendLine("${item.label}: ${if (item.valid) item.value else "No data"}")
+            appendLine("  Raw response: ${item.rawResponse.ifBlank { "No data" }}")
+        }
+        appendLine()
+        appendLine("PCM INFO & READINESS")
+        appendLine("--------------------")
+        if (pcmInfo == null) appendLine("Not queried") else {
+            appendLine("VIN: ${pcmInfo.vin ?: "No data"}")
+            appendLine("Readiness raw response: ${pcmInfo.readinessRaw.ifBlank { "No data" }}")
+            appendLine("VIN raw response: ${pcmInfo.vinRaw.ifBlank { "No data" }}")
+            pcmInfo.readiness?.let { readiness ->
+                appendLine("MIL lamp: ${if (readiness.milOn) "ON" else "OFF"}")
+                appendLine("Stored DTC count: ${readiness.storedDtcCount}")
+                readiness.monitors.forEach { monitor ->
+                    appendLine("${monitor.name}: ${if (!monitor.supported) "Not supported" else if (monitor.complete == true) "Complete" else "Incomplete"}")
+                }
+            } ?: appendLine("Readiness decode: No data / unsupported response")
         }
 
         appendLine()

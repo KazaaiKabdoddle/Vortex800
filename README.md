@@ -5,7 +5,7 @@ Built for personal use because you shouldn't have to pay big tech companies or m
 
 # Vortex800
 
-**Vortex800 v1.0.0** is an Android OBD-II diagnostic dashboard for **GM vehicles from model years 1996–2007 that use SAE J1850 VPW / GM Class 2**. Its primary development and validation target is the **2000 Chevrolet Silverado 1500 GMT800, 5.3L V8 (LM7), GM P01 PCM**. It is not a CAN-bus or multi-protocol universal scanner.
+**Vortex800 v1.1.0** is an Android OBD-II diagnostic dashboard for **GM vehicles from model years 1996–2007 that use SAE J1850 VPW / GM Class 2**. Its primary development and validation target is the **2000 Chevrolet Silverado 1500 GMT800, 5.3L V8 (LM7), GM P01 PCM**. It is not a CAN-bus or multi-protocol universal scanner.
 
 Vortex800 is built with Kotlin, Jetpack Compose, Material 3, Coroutines/Flow, Preferences DataStore, Android TextToSpeech, and `com.github.eltonvs:kotlin-obd-api`. The application ID is `com.vortex800.dash`.
 
@@ -35,7 +35,7 @@ For a 2007 vehicle, distinguish a **GMT800 Classic VPW** model from a **GMT900 n
 | PCM | GM P01 primary target; GM P59 on applicable 2003–2007 Classic vehicles |
 | Supported protocol | SAE J1850 VPW / GM Class 2 only |
 | Android application ID | `com.vortex800.dash` |
-| Version | `1.0.0` (`versionCode 4`) |
+| Version | `1.1.0` (`versionCode 5`) |
 | Minimum Android | API 26 / Android 8.0 |
 | Compile / target SDK | 37 / 36 |
 | Java compatibility | 17 |
@@ -187,7 +187,7 @@ The debug APK is normally written to `app/build/outputs/apk/debug/app-debug.apk`
 2. Open the `Vortex800` project root (the folder containing `settings.gradle.kts`) in Android Studio.
 3. Install Android SDK Platform 37 if prompted and select JDK 17 for Gradle.
 4. Sync the project, then run the `app` configuration on a device or use **Build > Make Project**.
-5. Run unit tests, inspect build output, install the APK, and perform the live hardware checklist before tagging/publishing `v1.0.0`.
+5. Run unit tests, inspect build output, install the APK, and perform the live hardware checklist before tagging/publishing `v1.1.0`.
 
 ## Static verification
 

@@ -21,7 +21,7 @@ def check(name: str, ok: bool) -> None:
 check("compileSdk is 37", re.search(r"\bcompileSdk\s*=\s*37\b", app_gradle) is not None)
 check("targetSdk remains 36", re.search(r"\btargetSdk\s*=\s*36\b", app_gradle) is not None)
 check("applicationId remains Vortex800", 'applicationId = "com.vortex800.dash"' in app_gradle)
-check("release version remains 1.0.0 / code 4", 'versionName = "1.0.0"' in app_gradle and "versionCode = 4" in app_gradle)
+check("release version remains 1.1.0 / code 5", 'versionName = "1.1.0"' in app_gradle and "versionCode = 5" in app_gradle)
 check("AGP built-in Kotlin migration remains configured", "kotlin-android" not in str(libs.get("plugins", {})) and "org.jetbrains.kotlin.android" not in app_gradle)
 check("Compose compiler plugin remains applied", "alias(libs.plugins.kotlin.compose)" in app_gradle)
 check("Serialization plugin remains applied", "alias(libs.plugins.kotlin.serialization)" in app_gradle)

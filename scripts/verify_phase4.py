@@ -27,7 +27,7 @@ main_activity = read("app/src/main/java/com/vortex800/dash/MainActivity.kt")
 manifest = read("app/src/main/AndroidManifest.xml")
 
 a = app_gradle
-check("release version is 1.0.0 / versionCode 4", 'versionName = "1.0.0"' in a and "versionCode = 4" in a)
+check("release version is 1.1.0 / versionCode 5", 'versionName = "1.1.0"' in a and "versionCode = 5" in a)
 check("namespace and applicationId stay com.vortex800.dash", 'namespace = "com.vortex800.dash"' in a and 'applicationId = "com.vortex800.dash"' in a)
 check("core-ktx/FileProvider dependency is explicit", "androidx-core-ktx" in read("gradle/libs.versions.toml") and "libs.androidx.core.ktx" in a)
 

@@ -69,7 +69,7 @@ check("active widget PID polling and just-before-TX recheck exist", "mutableActi
 check("simulator emits every enum PID", "PidType.values().forEach { pid ->" in manager and "ReadingSource.SIMULATOR" in manager)
 check("stored DTC and Mode 04 commands are exposed", "TroubleCodesCommand()" in repository and "ResetTroubleCodesCommand()" in repository)
 check("DTC methods reject simulator mode", 'current.transportName != "Simulator Mode"' in repository)
-check("app has top-bar simulator, paired Bluetooth list, Wi-Fi, and auto-reconnect controls", 'Text("SIMULATOR"' in ui and "Load paired adapters" in ui and "Connect Wi-Fi TCP" in ui and 'Text("Auto reconnect"' in ui)
+check("app has top-bar simulator, paired Bluetooth list, Wi-Fi, and auto-reconnect controls", 'Text("SIMULATOR"' in ui and "Load paired adapters" in ui and "Connect Wi-Fi TCP" in ui and "Auto-Reconnect on Drop" in ui)
 check("no-data values are not fabricated", "SensorStatus.NO_DATA" in repository and '"No data"' in read("app/src/main/java/com/vortex800/dash/ui/GaugeComponents.kt"))
 
 # PID enum and parser coverage.

@@ -93,7 +93,7 @@ except (tomllib.TOMLDecodeError, OSError):
 check("Gradle version catalog TOML parses", catalog_ok)
 app_gradle = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 check("AGP 9 source retains compileSdk 37 and Java 17 compatibility", "compileSdk = 37" in app_gradle and "JavaVersion.VERSION_17" in app_gradle)
-check("application identity and version remain Vortex800 1.0.0/code 4", 'applicationId = "com.vortex800.dash"' in app_gradle and 'versionName = "1.0.0"' in app_gradle and "versionCode = 4" in app_gradle)
+check("application identity and version remain Vortex800 1.1.0/code 5", 'applicationId = "com.vortex800.dash"' in app_gradle and 'versionName = "1.1.0"' in app_gradle and "versionCode = 5" in app_gradle)
 
 # Kotlin source hygiene. Delegated getValue/setValue imports are operator-resolved.
 kt_files = sorted(list((ROOT / "app/src/main/java").rglob("*.kt")) + list((ROOT / "app/src/test/java").rglob("*.kt")))

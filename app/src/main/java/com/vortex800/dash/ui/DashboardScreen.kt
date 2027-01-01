@@ -50,6 +50,8 @@ internal fun DashboardScreen(
     profile: DashboardProfile,
     repository: ObdRepository,
     editMode: Boolean,
+    fullScreenHud: Boolean,
+    onToggleFullScreenHud: () -> Unit,
     onWidgetUpdated: (DashboardWidget) -> Unit,
     onEditWidget: (DashboardWidget) -> Unit,
 ) {
@@ -155,6 +157,9 @@ internal fun DashboardScreen(
                             modifier = Modifier.align(Alignment.Center).padding(24.dp),
                         )
                     }
+                    if (!editMode && !fullScreenHud) {
+                        TextButton(onClick = onToggleFullScreenHud, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) { Text("⛶", fontWeight = FontWeight.Black) }
+                    }
                 }
             }
         }
@@ -213,6 +218,9 @@ internal fun DashboardScreen(
                         color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
                         modifier = Modifier.align(Alignment.Center).padding(24.dp),
                     )
+                }
+                if (!editMode && !fullScreenHud) {
+                    TextButton(onClick = onToggleFullScreenHud, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) { Text("⛶", fontWeight = FontWeight.Black) }
                 }
             }
             if (editMode) {

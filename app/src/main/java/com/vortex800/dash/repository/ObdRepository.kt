@@ -27,6 +27,9 @@ import com.vortex800.dash.obd.DtcCategory
 import com.vortex800.dash.obd.DtcQueryResult
 import com.vortex800.dash.obd.DtcQueryStatus
 import com.vortex800.dash.obd.DtcResponseParser
+import com.vortex800.dash.obd.Phase12DiagnosticParser
+import com.vortex800.dash.obd.FreezeFrameValue
+import com.vortex800.dash.obd.ReadinessStatus
 import com.vortex800.dash.obd.EnhancedCounterReading
 import com.vortex800.dash.obd.EnhancedDataStatus
 import com.vortex800.dash.obd.GmMisfireReport
@@ -75,6 +78,14 @@ data class CsvReplayState(
     val elapsedSec: Double = 0.0,
     val totalDurationSec: Double = 0.0,
     val playbackSpeed: Int = 1,
+)
+
+data class PcmInfoSnapshot(
+    val readiness: ReadinessStatus?,
+    val vin: String?,
+    val readinessRaw: String,
+    val vinRaw: String,
+    val timestampEpochMillis: Long = System.currentTimeMillis(),
 )
 
 data class TerminalTrafficFrame(
@@ -491,6 +502,37 @@ class ObdRepository(context: Context) : AutoCloseable {
                 results += result
             }
             results
+        }
+    }
+
+    /** Reads standard Mode 02 snapshot PIDs sequentially through the shared serialized command queue. */
+    suspend fun readFreezeFrame(): List<FreezeFrameValue> = withContext(Dispatchers.IO) {
+        connectionMutex.withLock {
+            requireRealConnectionForDtc()
+            Phase12DiagnosticParser.freezeFramePids.map { (pid, _) ->
+                val command = "02${pid.toString(16).uppercase().padStart(2, '0')}00"
+                try {
+                    val raw = executeRawAtCommand(command)
+                    Phase12DiagnosticParser.parseFreezeFrame(pid, raw)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (isTransportFailure(error)) onTransportFailure(error)
+                    Phase12DiagnosticParser.parseFreezeFrame(pid, "NO DATA\n${describeError(error)}")
+                }
+            }
+        }
+    }
+
+    /** Reads readiness and VIN using standard OBD services; no guessed VIN or readiness values. */
+    suspend fun readPcmInfo(): PcmInfoSnapshot = withContext(Dispatchers.IO) {
+        connectionMutex.withLock {
+            requireRealConnectionForDtc()
+            val readinessRaw = try { executeRawAtCommand("0101") } catch (cancelled: CancellationException) { throw cancelled }
+                catch (error: Exception) { if (isTransportFailure(error)) onTransportFailure(error); "NO DATA\n${describeError(error)}" }
+            val vinRaw = try { executeRawAtCommand("0902") } catch (cancelled: CancellationException) { throw cancelled }
+                catch (error: Exception) { if (isTransportFailure(error)) onTransportFailure(error); "NO DATA\n${describeError(error)}" }
+            PcmInfoSnapshot(Phase12DiagnosticParser.parseReadiness(readinessRaw), Phase12DiagnosticParser.parseVin(vinRaw), readinessRaw, vinRaw)
         }
     }
 
@@ -1234,8 +1276,11 @@ class ObdRepository(context: Context) : AutoCloseable {
         val reconnectTarget = target
         if (!handled || !mutableAutoReconnect.value || reconnectTarget == null || reconnectJob?.isActive == true) return
         reconnectJob = scope.launch(Dispatchers.IO) {
-            for (waitMs in RECONNECT_BACKOFF_MS) {
+            for ((attemptIndex, waitMs) in RECONNECT_BACKOFF_MS.withIndex()) {
                 if (!mutableAutoReconnect.value || !isActive) return@launch
+                mutableConnectionState.value = ConnectionState.Error(
+                    "Auto-reconnect attempt ${attemptIndex + 1}/5 in 4 seconds · retrying the previous adapter target."
+                )
                 delay(waitMs)
                 if (!mutableAutoReconnect.value || !isActive) return@launch
                 if (connectTarget(reconnectTarget, fromAutoReconnect = true)) return@launch
@@ -1318,7 +1363,7 @@ class ObdRepository(context: Context) : AutoCloseable {
         private const val PROMPT_CHAR_CODE = 0x3E
         private const val MIN_VALID_VOLTAGE = 5.0
         private const val MAX_VALID_VOLTAGE = 20.0
-        private val RECONNECT_BACKOFF_MS = listOf(1_000L, 2_000L, 5_000L)
+        private val RECONNECT_BACKOFF_MS = List(5) { 4_000L }
 
         private fun waitingReading(pid: PidType) = SensorReading(unit = pid.unit)
     }

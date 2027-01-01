@@ -20,7 +20,7 @@ def check(name, condition):
     checks.append((name, bool(condition)))
 
 # Navigation and screen routing.
-check("Graphs is a fourth bottom-navigation destination", 'GRAPHS("Graphs", "GRAPHS", "GRAPHS")' in APP)
+check("Graphs is a fourth bottom-navigation destination", 'GRAPHS("Graphs", "GRAPHS", "Graphs")' in APP)
 check("Graphs tab uses auto-mirrored rounded ShowChart icon", "Icons.AutoMirrored.Rounded.ShowChart" in APP and "androidx.compose.material.icons.automirrored.rounded.ShowChart" in APP)
 check("all five destinations are enumerated by bottom navigation", "MainDestination.values().forEach" in APP and all(x in APP for x in ("DASHBOARD", "CONNECTION", "DIAGNOSTICS", "GRAPHS", "TERMINAL")))
 check("short bottom labels do not wrap", "page.navLabel, maxLines = 1, softWrap = false" in APP)
